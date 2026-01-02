@@ -40,10 +40,18 @@ reward:      r_0          r_1          r_2        ...    r_{L-1}
 - 提供未来窗口的 CGM 值让模型学习：给定当前状态+动作（meal），预测未来血糖轨迹
 - 训练时 loss 会比较"预测的未来 CGM" vs "实际的未来 CGM"
 
-### 4. **Reward 对齐**
-- `reward[i]` 对应 action `a_i` 的结果
-- 当前占位实现：`reward[i] = cgm_{i+1} - cgm_i`（血糖变化）
-- TODO: 替换为你的自定义奖励函数（例如惩罚血糖峰值、奖励平稳）
+### 4. **Reward = 血糖质量评分**
+- `reward[i]` 对应 action `a_i` 的结果，即执行该餐后的血糖质量
+- **评分规则**（基于临床指南）：
+  - `glucose == 5.0 mmol/L` → reward = **1.0**（最优）
+  - `glucose ∈ [3.9, 5.0)` → reward 从 0 线性增长到 1
+  - `glucose ∈ (5.0, 7.8]` → reward 从 1 线性下降到 0
+  - `glucose < 3.9` 或 `> 7.8` → reward = **0.0**（低血糖或高血糖）
+  
+- **为什么这样设计？**
+  - 鼓励模型学习"能让血糖保持在健康范围内的饮食策略"
+  - 临床参考：空腹血糖 3.9-5.6 mmol/L，餐后血糖应 < 7.8 mmol/L
+  - 最佳目标值 5.0 mmol/L 平衡了低血糖风险和高血糖风险
 
 ---
 
@@ -76,7 +84,7 @@ import torch
 
 dataset = torch.load("mywm/data/dataset.pt")
 # 取第一个 episode
-obs = dataset["obs"][0]      # (257, 1)
+obs = dataset["obs"][0]      # (257, 38) - 包含未来CGM窗口
 action = dataset["action"][0]  # (257, 13)
 reward = dataset["reward"][0]  # (257,)
 
@@ -84,14 +92,21 @@ reward = dataset["reward"][0]  # (257,)
 meal_timesteps = (action.abs().sum(dim=1) > 0).nonzero(as_tuple=True)[0]
 print(f"在以下时间步有餐食: {meal_timesteps.tolist()}")
 print(f"对应的 action 向量 (nutrition):\n{action[meal_timesteps]}")
-print(f"对应的 obs (cgm_value):\n{obs[meal_timesteps]}")
-print(f"对应的 reward (delta_cgm):\n{reward[meal_timesteps]}")
+
+# 查看餐后的血糖质量奖励
+print(f"\n餐后的血糖质量奖励 (0=不健康, 1=最优):")
+for t in meal_timesteps:
+    # obs[t] 包含从 t 开始的未来 CGM 序列
+    future_cgm = obs[t][obs[t] != -1]  # 去掉 padding
+    print(f"  时间步 {t}: reward={reward[t]:.3f}, 餐后即时CGM={future_cgm[1]:.2f} (若有)")
 ```
 
 **预期**：
 - 大部分时间步的 action 是全零（没有进食）
 - 只有少数时间步有非零 action（对应 B/L/D）
-- 那些时间步的 obs/reward 应该与餐后血糖反应对应
+- reward 值应该反映餐后血糖质量：
+  - 接近 1.0：血糖接近 5.0 mmol/L（健康）
+  - 接近 0.0：血糖偏离健康范围（< 3.9 或 > 7.8）
 
 ### 方法 2：检查 action 的时间分布
 
@@ -176,19 +191,37 @@ def action_vector_from_meal(food_items: List[Dict[str, Any]]) -> torch.Tensor:
 ```
 
 ### 修改 Reward 函数
-编辑 `build_long_trajectory_from_record` 中的 reward 计算：
+当前使用血糖质量评分（定义在 `evaluate_single_glucose` 函数）。如需自定义，修改 `mywm/convert_jsonl_to_dataset.py`：
 
 ```python
-# 当前：reward = delta CGM
-reward_long = cgm_vals[1:] - cgm_vals[:-1]
+# 当前：基于血糖质量评分（5.0 最优）
+def evaluate_single_glucose(glucose: float) -> float:
+    if glucose < 3.9 or glucose > 7.8:
+        return 0.0
+    elif glucose < 5.0:
+        return 1.0 - (5.0 - glucose) / (5.0 - 3.9)
+    else:
+        return 1.0 - (glucose - 5.0) / (7.8 - 5.0)
 
-# 例：惩罚血糖峰值
-delta = cgm_vals[1:] - cgm_vals[:-1]
-reward_long = -torch.abs(delta)  # 负的绝对值变化
+# 例：如果你想改为"惩罚血糖变化"
+def evaluate_single_glucose(glucose: float) -> float:
+    # 返回负的变化量（需要访问前一个 CGM 值，需修改函数签名）
+    pass
 
-# 例：综合考虑稳定性和范围
-in_range = ((cgm_vals[1:] >= 4.0) & (cgm_vals[1:] <= 7.0)).float()
-reward_long = in_range - 0.5 * torch.abs(delta)
+# 例：如果你想用"时间在范围内"（TIR）的概念
+def evaluate_single_glucose(glucose: float) -> float:
+    return 1.0 if 3.9 <= glucose <= 7.8 else 0.0
+
+# 例：如果你想区分低血糖和高血糖的惩罚
+def evaluate_single_glucose(glucose: float) -> float:
+    if glucose < 3.9:
+        return -1.0  # 低血糖严重惩罚
+    elif glucose > 10.0:
+        return -0.5  # 高血糖中度惩罚
+    elif 3.9 <= glucose <= 7.8:
+        return 1.0   # 健康范围
+    else:
+        return 0.0   # 轻微偏高
 ```
 
 ---

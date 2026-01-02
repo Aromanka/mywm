@@ -22,7 +22,9 @@ User requirements implemented:
   where cgm_i <= t_meal < cgm_{i+1}.
   
 - **reward**: Aligned with actions (one reward per transition/interval).
-  Current placeholder: delta-CGM (cgm_{t+1} - cgm_t). TODO: Replace with custom reward function.
+  Reward = blood glucose quality score of cgm_{t+1} (result after executing action at time t).
+  Score ∈ [0, 1]: optimal at glucose=5.0 mmol/L, linearly decreasing for values farther from 5.0,
+  and 0 for glucose < 3.9 or > 7.8 (clinical unhealthy range).
   
 - **exercise_data**: Ignored in current version.
 
@@ -104,6 +106,43 @@ def _safe_float(x: Any) -> float:
 
 def _is_finite(x: float) -> bool:
     return not (math.isnan(x) or math.isinf(x))
+
+
+def evaluate_single_glucose(glucose: float) -> float:
+    """
+    Evaluate the quality of a single blood glucose value.
+    
+    Scoring rule (based on clinical guidelines):
+    - glucose < 3.9 or > 7.8: score = 0.0 (out of healthy range)
+    - glucose == 5.0: score = 1.0 (optimal)
+    - glucose in [3.9, 5.0): linearly interpolate from 0 to 1
+    - glucose in (5.0, 7.8]: linearly interpolate from 1 to 0
+    
+    Args:
+        glucose: Blood glucose value in mmol/L
+    
+    Returns:
+        Score in [0, 1], where 1.0 is optimal
+    
+    Reference:
+        Normal fasting glucose: 3.9-5.6 mmol/L
+        Post-meal glucose: should stay < 7.8 mmol/L
+    """
+    if not _is_finite(glucose):
+        return 0.0
+    
+    if glucose < 3.9 or glucose > 7.8:
+        return 0.0
+    elif glucose < 5.0:
+        # In range [3.9, 5.0): linearly scale from 0 to 1
+        distance = 5.0 - glucose
+        max_distance = 5.0 - 3.9
+        return 1.0 - distance / max_distance
+    else:
+        # In range [5.0, 7.8]: linearly scale from 1 to 0
+        distance = glucose - 5.0
+        max_distance = 7.8 - 5.0
+        return 1.0 - distance / max_distance
 
 
 @dataclass(frozen=True)
@@ -367,10 +406,19 @@ def build_long_trajectory_from_record(
 
     # ========== Reward: Aligned with Actions ==========
     # Reward r_i corresponds to the outcome of action a_i (meal in interval [cgm_i, cgm_{i+1})).
-    # Current placeholder: r_i = cgm_{i+1} - cgm_i (blood glucose change).
-    # TODO: Replace with your reward function (e.g., penalize spikes, reward stable glucose).
-    cgm_vals = torch.tensor([_safe_float(v) for (_, v) in pts], dtype=torch.float32)  # (M,)
-    reward_long = cgm_vals[1:] - cgm_vals[:-1]  # (L,) = delta CGM
+    # Reward = quality score of resulting blood glucose level (cgm_{i+1}).
+    #
+    # Scoring rule:
+    # - glucose == 5.0 mmol/L → reward = 1.0 (optimal)
+    # - glucose in [3.9, 7.8] → reward linearly scaled based on distance from 5.0
+    # - glucose < 3.9 or > 7.8 → reward = 0.0 (out of healthy range)
+    #
+    # This encourages the model to learn actions (meals) that keep glucose in healthy range.
+    cgm_vals = [_safe_float(v) for (_, v) in pts]  # (M,)
+    reward_long = torch.tensor(
+        [evaluate_single_glucose(cgm_vals[i+1]) for i in range(L)],
+        dtype=torch.float32,
+    )  # (L,)
 
     return obs_long, action_long, reward_long
 
