@@ -1,3 +1,5 @@
-#!/usr/bin/env bash
-set -euo pipefail
-/e/code/Env/envs/ml_env/python.exe -m mywm.convert_jsonl_to_dataset "$@"
+python convert_jsonl_to_dataset.py \
+    --input-jsonl data/xlife.jsonl \
+    --output-pt encoded_data/dataset.pt \
+    --chunk-transitions 256 \
+    --stride 256

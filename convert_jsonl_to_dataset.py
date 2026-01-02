@@ -43,7 +43,7 @@ except Exception:  # pragma: no cover
     TensorDict = None  # type: ignore
     _HAS_TENSORDICT = False
 
-from mywm.prepare_long_trajectories import chunk_long_trajectory_to_episodes
+from prepare_long_trajectories import chunk_long_trajectory_to_episodes
 
 
 ISO_TS = "%Y-%m-%dT%H:%M:%S"
