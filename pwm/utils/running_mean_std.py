@@ -19,7 +19,7 @@ class RunningMeanStd(object):
         self.count = epsilon
 
     def to(self, device):
-        rms = RunningMeanStd(device=device)
+        rms = RunningMeanStd(shape=self.shape, device=device)
         rms.mean = self.mean.to(device).clone()
         rms.var = self.var.to(device).clone()
         rms.count = self.count
@@ -27,6 +27,8 @@ class RunningMeanStd(object):
 
     @torch.no_grad()
     def update(self, arr: Tensor) -> None:
+        # Move input tensor to the same device as self.mean
+        arr = arr.to(self.mean.device)
         batch_mean = torch.mean(arr, dim=0)
         batch_var = torch.var(arr, dim=0, unbiased=False)
         batch_count = arr.shape[0]
@@ -61,6 +63,8 @@ class RunningMeanStd(object):
         self.count = new_count
 
     def normalize(self, arr: Tensor, un_norm=False) -> Tensor:
+        # Move input tensor to the same device as self.mean
+        arr = arr.to(self.mean.device)
         if not un_norm:
             result = (arr - self.mean) / torch.sqrt(self.var + 1e-5)
             result = result.clamp(-5.0, 5.0)
