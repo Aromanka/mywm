@@ -93,9 +93,26 @@ def check_data_quality(dataset: Dict[str, torch.Tensor]) -> None:
             print(f"  Valid data mean: {valid_data.mean().item():.3f}")
             print(f"  Valid data std: {valid_data.std().item():.3f}")
             
-            # Percentiles
+            # Percentiles - use numpy for large tensors (more robust)
             percentiles = [0, 25, 50, 75, 100]
-            values = [torch.quantile(valid_data.float(), q/100.0).item() for q in percentiles]
+            try:
+                # Try torch.quantile first (faster for small tensors)
+                if valid_data.numel() < 1e6:
+                    values = [torch.quantile(valid_data.float(), q/100.0).item() for q in percentiles]
+                else:
+                    # For large tensors, use numpy (more memory efficient)
+                    valid_np = valid_data.cpu().numpy()
+                    values = [np.percentile(valid_np, q).item() for q in percentiles]
+            except RuntimeError:
+                # Fallback: sample if still too large
+                max_samples = 1000000
+                if valid_data.numel() > max_samples:
+                    indices = torch.randperm(valid_data.numel())[:max_samples]
+                    sampled = valid_data.flatten()[indices].cpu().numpy()
+                    values = [np.percentile(sampled, q).item() for q in percentiles]
+                else:
+                    valid_np = valid_data.cpu().numpy()
+                    values = [np.percentile(valid_np, q).item() for q in percentiles]
             print(f"  Percentiles (0/25/50/75/100): {[f'{v:.3f}' for v in values]}")
 
 
