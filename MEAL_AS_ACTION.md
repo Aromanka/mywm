@@ -26,7 +26,21 @@ reward:      r_0          r_1          r_2        ...    r_{L-1}
 - 如果同一个 CGM 区间内有多顿饭（极罕见，因为 CGM 采样间隔通常 5-15 分钟，而 B/L/D 间隔数小时），它们的 nutrition 向量会被**累加**
 - 实际使用中几乎不会发生，除非 CGM 采样间隔非常大或有特殊的进食模式
 
-### 3. **Reward 对齐**
+### 3. **Observation = 未来时间窗口内的 CGM 序列**
+- 每个时刻 `t` 的观测不再是单个 CGM 值，而是**从当前时刻起未来一段时间（默认3小时）内的所有 CGM 值**
+- 观测向量：`obs[i] = [cgm_i, cgm_{i+1}, cgm_{i+2}, ..., cgm_{i+k}, -1, -1, ...]`
+  - 其中所有 `cgm_{i+j}` 的时间戳满足：`cgm_{i+j}.timestamp < cgm_i.timestamp + future_window_minutes`
+  - 如果未来 CGM 点不足（例如轨迹末尾），用 `-1` 填充到固定长度 `STATE_DIM`
+- `STATE_DIM` 由数据自动推断：
+  - 根据 CGM 采样间隔（中位数）和 `future_window_minutes` 计算
+  - 例：5分钟采样 + 180分钟窗口 → STATE_DIM ≈ 36
+
+**为什么这样设计？**
+- World model 需要预测"吃这顿饭后血糖会如何变化"
+- 提供未来窗口的 CGM 值让模型学习：给定当前状态+动作（meal），预测未来血糖轨迹
+- 训练时 loss 会比较"预测的未来 CGM" vs "实际的未来 CGM"
+
+### 4. **Reward 对齐**
 - `reward[i]` 对应 action `a_i` 的结果
 - 当前占位实现：`reward[i] = cgm_{i+1} - cgm_i`（血糖变化）
 - TODO: 替换为你的自定义奖励函数（例如惩罚血糖峰值、奖励平稳）
@@ -37,15 +51,18 @@ reward:      r_0          r_1          r_2        ...    r_{L-1}
 
 运行 `bash convert_jsonl_to_pt.sh` 后，输出形状为：
 ```
-obs:    (N, T, 1)   # N=episode数, T=257 (chunk_transitions+1), 1=STATE_DIM
-action: (N, T, 13)  # 13=ACTION_DIM (total_nutrition维度)
-reward: (N, T)      # 标量reward
+obs:    (N, T, STATE_DIM)   # N=episode数, T=257 (chunk_transitions+1)
+action: (N, T, 13)          # 13=ACTION_DIM (total_nutrition维度)
+reward: (N, T)              # 标量reward
 ```
 
 其中：
-- **N (2113)**：从所有 JSONL 记录切出的 episode 总数
-- **T (257)**：每个 episode 的时间长度 = `chunk_transitions + 1`
-- **STATE_DIM (1)**：当前只用 `cgm_value`；后续可扩展为包含 metadata/sleep/steps/hr 的高维向量
+- **N**：从所有 JSONL 记录切出的 episode 总数（例如 2113）
+- **T**：每个 episode 的时间长度 = `chunk_transitions + 1`（例如 257）
+- **STATE_DIM**：观测维度 = 未来时间窗口内最多能容纳的 CGM 点数
+  - 由 `--future-window-minutes`（默认180分钟=3小时）和 CGM 采样间隔决定
+  - 例如：CGM 每 5 分钟采样一次，180分钟窗口 ≈ 36 个点
+  - 每个观测 = `[cgm_current, cgm_current+5min, cgm_current+10min, ..., -1, -1, ...]`（未来不足部分用 -1 填充）
 - **ACTION_DIM (13)**：`total_nutrition` 的标准维度
 
 ---
@@ -103,17 +120,40 @@ plt.show()
 
 ## 如何自定义？
 
-### 修改 STATE_DIM（扩展观测向量）
-编辑 `mywm/convert_jsonl_to_dataset.py`：
+### 调整未来时间窗口长度
+修改 bash 脚本 `convert_jsonl_to_pt.sh` 中的 `--future-window-minutes` 参数：
+
+```bash
+python convert_jsonl_to_dataset.py \
+    --future-window-minutes 120  # 改为2小时（或任意分钟数）\
+    ...
+```
+
+或者在命令行直接指定：
+```bash
+bash convert_jsonl_to_pt.sh --future-window-minutes 240  # 4小时
+```
+
+**注意**：窗口越长，`STATE_DIM` 越大（更多 CGM 点），模型输入维度也越大。
+
+### 扩展观测向量（添加其他特征）
+目前观测只包含未来 CGM 序列。如需添加其他特征（metadata/sleep/steps/hr），需要修改 `build_future_cgm_window` 函数：
 
 ```python
-STATE_DIM = 10  # 例如：[cgm, age, gender, BMI, sleep_hours, steps, hr, ...]
-
-def state_vector_placeholder(...):
-    vec = torch.zeros(STATE_DIM, dtype=torch.float32)
-    vec[0] = _safe_float(cgm_value)
-    vec[1] = _safe_float(metadata.get("questionaire", [None]*13)[0])  # age
-    vec[2] = ...  # 继续添加特征
+def build_future_cgm_window(...):
+    vec = torch.full((state_dim,), -1.0, dtype=torch.float32)
+    
+    # 前 N 个位置：未来 CGM 值
+    current_time = cgm_points[current_idx][0]
+    window_end_time = current_time + timedelta(minutes=future_window_minutes)
+    filled_count = 0
+    for i in range(current_idx, len(cgm_points)):
+        ...
+    
+    # 后面的位置：添加其他特征（需调整 state_dim 计算）
+    # vec[filled_count] = age
+    # vec[filled_count+1] = bmi
+    # ...
     return vec
 ```
 

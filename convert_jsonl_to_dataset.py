@@ -6,9 +6,13 @@ Schema reference:
 - `mywm/data/字段解释_v16.json`
 
 User requirements implemented:
-- **state / observation** (STATE_DIM=1): Merge `metadata`, `cgm_data`, `sleep_data`, `steps_data`, 
-  `heart_rate_data` into a single numeric vector per CGM timestamp. 
-  Current placeholder: only [cgm_value]. TODO: Expand to full feature set.
+- **state / observation** (STATE_DIM=dynamic): Each observation contains FUTURE CGM values within 
+  a time window (default 3 hours = 180 minutes). 
+  - obs[i] = [cgm_i, cgm_{i+1}, ..., cgm_{i+k}, -1, -1, ...] where all cgm points fall within 
+    the time window [timestamp_i, timestamp_i + future_window_minutes].
+  - Padded with -1 if fewer CGM points available (e.g., at trajectory end).
+  - STATE_DIM is inferred from median CGM sampling interval and future_window_minutes.
+  - TODO: Optionally append other features (metadata, sleep, steps, heart_rate) after CGM sequence.
   
 - **action** (ACTION_DIM=13): Each MEAL ("B"=breakfast, "L"=lunch, "D"=dinner) is ONE action.
   Encoded as total_nutrition vector: [name, amount, mass, calories, fat, carbs, protein,
@@ -44,7 +48,7 @@ import json
 import math
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import torch
@@ -61,9 +65,10 @@ ISO_TS = "%Y-%m-%dT%H:%M:%S"
 # These must be constant across all JSONL records to enable batching.
 
 # STATE_DIM: Dimension of observation vector at each timestep
-# Currently: 1 (only cgm_value). 
-# TODO: Expand to include metadata (age, gender, BMI, ...), sleep quality, steps, heart rate, etc.
-STATE_DIM = 1
+# Will be computed dynamically based on future_window_minutes and CGM sampling rate.
+# Observation = [cgm_current, cgm_current+1, ..., cgm_current+k] where all points within future window.
+# Padded with -1 if fewer points available.
+STATE_DIM = None  # Set during runtime based on data
 
 # ACTION_DIM: Dimension of meal action vector
 # Corresponds to total_nutrition array: [name, amount, mass, calories, fat, carbs, protein,
@@ -114,25 +119,45 @@ class MealEvent:
     vec: torch.Tensor  # (ACTION_DIM,)
 
 
-def state_vector_placeholder(
-    *,
-    metadata: Dict[str, Any],
-    sleep_data: Dict[str, Any],
-    steps_data: Dict[str, Any],
-    heart_rate_data: Dict[str, Any],
-    cgm_ts: datetime,
-    cgm_value: float,
+def build_future_cgm_window(
+    current_idx: int,
+    cgm_points: List[Tuple[datetime, float]],
+    future_window_minutes: int,
+    state_dim: int,
 ) -> torch.Tensor:
     """
-    TODO: Replace with your own feature engineering.
-
-    Minimal runnable baseline:
-    - [cgm_value]
+    Build observation vector: future CGM values within a time window.
     
-    IMPORTANT: Must return exactly STATE_DIM dimensions for all records.
+    Args:
+        current_idx: Index of current CGM point in cgm_points
+        cgm_points: List of (timestamp, cgm_value) sorted by timestamp
+        future_window_minutes: Time window length in minutes
+        state_dim: Fixed dimension for the observation vector (max possible CGM points in window)
+    
+    Returns:
+        Tensor of shape (state_dim,) containing:
+        - cgm_points within [current_time, current_time + future_window_minutes]
+        - Padded with -1 if fewer points available
+    
+    Example:
+        If current CGM is at 12:00, future_window_minutes=180 (3 hours),
+        observation = [cgm_12:00, cgm_12:05, cgm_12:10, ..., cgm_14:55, -1, -1, ...]
     """
-    vec = torch.zeros(STATE_DIM, dtype=torch.float32)
-    vec[0] = _safe_float(cgm_value)
+    vec = torch.full((state_dim,), -1.0, dtype=torch.float32)
+    
+    current_time = cgm_points[current_idx][0]
+    window_end_time = current_time + timedelta(minutes=future_window_minutes)
+    
+    filled_count = 0
+    for i in range(current_idx, len(cgm_points)):
+        ts, val = cgm_points[i]
+        if ts < window_end_time:
+            if filled_count < state_dim:
+                vec[filled_count] = _safe_float(val)
+                filled_count += 1
+        else:
+            break
+    
     return vec
 
 
@@ -224,13 +249,25 @@ def _infer_act_dim(events: List[MealEvent]) -> int:
     return ACTION_DIM  # All events now have fixed dimension
 
 
-def build_long_trajectory_from_record(record: Dict[str, Any]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+def build_long_trajectory_from_record(
+    record: Dict[str, Any],
+    future_window_minutes: int = 180,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Build (obs_long, action_long, reward_long) from one JSONL line.
 
     Timeline:
     - Based on cgm_data sorted by timestamp.
     - obs_long length M, transitions L=M-1.
+    
+    Args:
+        record: One JSONL record (dict)
+        future_window_minutes: Time window for future CGM observations (default 3 hours = 180 min)
+    
+    Returns:
+        obs_long: (M, state_dim) where state_dim = max CGM points in future window
+        action_long: (L, ACTION_DIM)
+        reward_long: (L,)
     """
     metadata = record.get("metadata", {}) or {}
     cgm_data = record.get("cgm_data", []) or []
@@ -256,27 +293,32 @@ def build_long_trajectory_from_record(record: Dict[str, Any]) -> Tuple[torch.Ten
     if len(pts) < 2:
         raise ValueError("Need at least 2 CGM points to form transitions.")
 
+    # Infer STATE_DIM: estimate maximum CGM points in future window
+    # Based on median sampling interval
+    if len(pts) >= 3:
+        intervals = [(pts[i+1][0] - pts[i][0]).total_seconds() / 60.0 for i in range(len(pts)-1)]
+        median_interval_minutes = sorted(intervals)[len(intervals) // 2]
+        state_dim = max(1, int(future_window_minutes / median_interval_minutes) + 2)
+    else:
+        # Fallback: assume 5-minute sampling
+        state_dim = max(1, int(future_window_minutes / 5.0) + 2)
+    
     # Food events -> actions aligned to CGM intervals
     events = extract_food_events(food_data)
     act_dim = _infer_act_dim(events)
 
     # Build obs vectors per CGM timestamp
     obs_vecs: List[torch.Tensor] = []
-    for (dt, val) in pts:
+    for i in range(len(pts)):
         obs_vecs.append(
-            state_vector_placeholder(
-                metadata=metadata,
-                sleep_data=sleep_data,
-                steps_data=steps_data,
-                heart_rate_data=heart_rate_data,
-                cgm_ts=dt,
-                cgm_value=val,
+            build_future_cgm_window(
+                current_idx=i,
+                cgm_points=pts,
+                future_window_minutes=future_window_minutes,
+                state_dim=state_dim,
             )
         )
-    obs_dim = int(obs_vecs[0].numel())
-    for v in obs_vecs:
-        if int(v.numel()) != obs_dim:
-            raise ValueError("state vector dim must be constant across timesteps.")
+    obs_dim = state_dim
 
     obs_long = torch.stack([v.to(dtype=torch.float32) for v in obs_vecs], dim=0)  # (M, obs_dim)
     M = obs_long.shape[0]
@@ -380,6 +422,8 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     p.add_argument("--output-pt", required=True)
     p.add_argument("--chunk-transitions", type=int, required=True, help="K transitions per chunk episode.")
     p.add_argument("--stride", type=int, default=None, help="Stride between chunks (default=K).")
+    p.add_argument("--future-window-minutes", type=int, default=180, 
+                   help="Time window (minutes) for future CGM observations. Default: 180 (3 hours).")
     p.add_argument("--max-lines", type=int, default=None, help="Optional limit for debugging.")
     args = p.parse_args(list(argv) if argv is not None else None)
 
@@ -397,7 +441,10 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
             total += 1
             try:
                 rec = json.loads(line)
-                obs_long, action_long, reward_long = build_long_trajectory_from_record(rec)
+                obs_long, action_long, reward_long = build_long_trajectory_from_record(
+                    rec, 
+                    future_window_minutes=args.future_window_minutes,
+                )
                 td_eps = chunk_long_trajectory_to_episodes(
                     obs_long=obs_long,
                     action_long=action_long,
