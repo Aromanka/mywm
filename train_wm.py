@@ -139,18 +139,10 @@ def compute_wm_loss(wm: WorldModel, obs: torch.Tensor, act: torch.Tensor, rew: t
     if wm.num_bins is not None and wm.num_bins > 1:
         rew_hat = wm.almost_two_hot_inv(rew_hat)
     
-    # Ensure reward shapes match: rew is (horizon, batch_size)
-    # rew_hat might be (horizon, batch_size, 1) or (horizon, batch_size)
-    if rew_hat.dim() == 3:
-        rew_hat = rew_hat.squeeze(-1)  # (horizon, batch_size)
-    
-    # rew should be (horizon, batch_size)
-    if rew.dim() == 1:
-        # If rew is (horizon,), expand to (horizon, batch_size)
-        rew = rew.unsqueeze(1).expand(horizon, batch_size)
-    
-    # Now both should be (horizon, batch_size)
-    assert rew_hat.shape == rew.shape, f"Reward shape mismatch: rew_hat={rew_hat.shape}, rew={rew.shape}"
+    # Ensure reward shapes match: both should be (horizon, batch_size)
+    # Remove all size-1 dimensions, then reshape to expected shape
+    rew_hat = rew_hat.squeeze().view(horizon, batch_size)
+    rew = rew.squeeze().view(horizon, batch_size)
     
     reward_loss = ((rew_hat - rew) ** 2 * discount.squeeze(-1)).mean()
     
