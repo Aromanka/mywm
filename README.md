@@ -24,7 +24,26 @@ python check_dataset.py --input encoded_data/dataset.pt
 python check_dataset.py --input encoded_data/dataset.pt --plot
 ```
 
-### 3. 在训练中使用
+### 3. 训练 World Model
+
+#### 方法 1：使用简化的训练脚本（推荐，只使用 mywm 文件）
+
+```bash
+python train_wm.py \
+    --data encoded_data/dataset.pt \
+    --output-dir checkpoints \
+    --pretrain-steps 1000 \
+    --batch-size 256 \
+    --horizon 32 \
+    --lr 2e-3
+```
+
+这会：
+- 加载预处理好的数据
+- 使用 `mywm/world_model.py` 创建 World Model
+- 训练并保存检查点
+
+#### 方法 2：使用原始 PWM 训练管线
 
 ```python
 # 在 PWM 训练脚本中
@@ -189,7 +208,7 @@ pip install matplotlib
 
 ---
 
-## 示例：完整数据准备流程
+## 示例：完整数据准备和训练流程
 
 ```bash
 # 1. 转换数据
@@ -206,10 +225,60 @@ python check_dataset.py --input encoded_data/dataset.pt --plot
 # - action 分布（餐食事件）
 # - reward 分布（血糖质量）
 
-# 4. 用于训练（在主项目目录）
-python scripts/train_dflex.py \
-    general.pretrain=mywm/encoded_data/dataset.pt \
-    general.pretrain_steps=1000
+# 4. 训练 World Model（使用 mywm 下的脚本）
+python train_wm.py \
+    --data encoded_data/dataset.pt \
+    --output-dir checkpoints \
+    --pretrain-steps 1000 \
+    --batch-size 256 \
+    --horizon 32 \
+    --lr 2e-3
+
+# 或者使用示例脚本
+bash train_example.sh
+```
+
+### 训练输出
+
+训练脚本会：
+- 加载预处理好的数据
+- 创建 World Model（使用 `mywm/world_model.py`）
+- 训练 dynamics 和 reward 预测
+- 每 N 步保存检查点（默认每 100 步）
+- 最终保存到 `checkpoints/wm_final.pt`
+
+### 加载训练好的模型
+
+```python
+import torch
+from mywm.world_model import WorldModel
+
+# 加载检查点
+checkpoint = torch.load("checkpoints/wm_final.pt", weights_only=False)
+
+# 创建模型（需要匹配训练时的配置）
+wm = WorldModel(
+    observation_dim=38,  # 你的 obs_dim
+    action_dim=13,        # 你的 act_dim
+    latent_dim=512,
+    units=[512, 512, 512],
+    encoder_units=[512, 512],
+    encoder={"last_layer": "linear", "last_layer_kwargs": {}},
+    dynamics={"last_layer": "linear", "last_layer_kwargs": {}},
+    reward={"last_layer": "linear", "last_layer_kwargs": {}},
+    num_bins=None,
+)
+
+# 加载权重
+wm.load_state_dict(checkpoint["world_model"])
+wm.eval()
+
+# 使用模型
+obs = torch.randn(1, 38)  # (batch, obs_dim)
+action = torch.randn(1, 13)  # (batch, act_dim)
+z = wm.encode(obs, task=None)
+z_next = wm.next(z, action, task=None)
+reward = wm.reward(z, action, task=None)
 ```
 
 ---
