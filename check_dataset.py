@@ -204,25 +204,39 @@ def check_reward_distribution(dataset: Dict[str, torch.Tensor]) -> None:
     
     reward = dataset['reward']
     
-    print(f"Reward range: [{reward.min().item():.3f}, {reward.max().item():.3f}]")
-    print(f"Reward mean: {reward.mean().item():.3f}")
-    print(f"Reward std: {reward.std().item():.3f}")
-    print(f"Reward median: {reward.median().item():.3f}")
-    
-    # Score interpretation
-    print(f"\nReward distribution by quality:")
-    excellent = (reward >= 0.9).sum().item()
-    good = ((reward >= 0.7) & (reward < 0.9)).sum().item()
-    fair = ((reward >= 0.5) & (reward < 0.7)).sum().item()
-    poor = ((reward >= 0.3) & (reward < 0.5)).sum().item()
-    bad = (reward < 0.3).sum().item()
+    # Filter out NaN/Inf values for statistics
+    valid_mask = torch.isfinite(reward)
+    valid_reward = reward[valid_mask]
+    nan_count = (~valid_mask).sum().item()
     total = reward.numel()
     
-    print(f"  Excellent (≥0.9): {excellent:,} ({100.0*excellent/total:.1f}%)")
-    print(f"  Good (0.7-0.9): {good:,} ({100.0*good/total:.1f}%)")
-    print(f"  Fair (0.5-0.7): {fair:,} ({100.0*fair/total:.1f}%)")
-    print(f"  Poor (0.3-0.5): {poor:,} ({100.0*poor/total:.1f}%)")
-    print(f"  Bad (<0.3): {bad:,} ({100.0*bad/total:.1f}%)")
+    if valid_reward.numel() > 0:
+        print(f"Reward range: [{valid_reward.min().item():.3f}, {valid_reward.max().item():.3f}]")
+        print(f"Reward mean: {valid_reward.mean().item():.3f}")
+        print(f"Reward std: {valid_reward.std().item():.3f}")
+        print(f"Reward median: {valid_reward.median().item():.3f}")
+        if nan_count > 0:
+            print(f"Warning: {nan_count:,} NaN/Inf values found ({100.0*nan_count/total:.2f}%)")
+    else:
+        print("Warning: All reward values are NaN/Inf!")
+        return
+    
+    # Score interpretation (only count valid values)
+    print(f"\nReward distribution by quality (valid values only):")
+    excellent = ((reward >= 0.9) & valid_mask).sum().item()
+    good = ((reward >= 0.7) & (reward < 0.9) & valid_mask).sum().item()
+    fair = ((reward >= 0.5) & (reward < 0.7) & valid_mask).sum().item()
+    poor = ((reward >= 0.3) & (reward < 0.5) & valid_mask).sum().item()
+    bad = ((reward < 0.3) & valid_mask).sum().item()
+    valid_total = valid_reward.numel()
+    
+    print(f"  Excellent (≥0.9): {excellent:,} ({100.0*excellent/valid_total:.1f}% of valid)")
+    print(f"  Good (0.7-0.9): {good:,} ({100.0*good/valid_total:.1f}% of valid)")
+    print(f"  Fair (0.5-0.7): {fair:,} ({100.0*fair/valid_total:.1f}% of valid)")
+    print(f"  Poor (0.3-0.5): {poor:,} ({100.0*poor/valid_total:.1f}% of valid)")
+    print(f"  Bad (<0.3): {bad:,} ({100.0*bad/valid_total:.1f}% of valid)")
+    if nan_count > 0:
+        print(f"  Invalid (NaN/Inf): {nan_count:,} ({100.0*nan_count/total:.1f}% of total)")
     
     print(f"\nInterpretation:")
     print(f"  Reward = 1.0: glucose = 5.0 mmol/L (optimal)")

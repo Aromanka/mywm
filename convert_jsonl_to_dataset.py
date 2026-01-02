@@ -427,10 +427,20 @@ def build_long_trajectory_from_record(
     #
     # This encourages the model to learn actions (meals) that keep glucose in healthy range.
     cgm_vals = [_safe_float(v) for (_, v) in pts]  # (M,)
-    reward_long = torch.tensor(
-        [evaluate_single_glucose(cgm_vals[i+1]) for i in range(L)],
-        dtype=torch.float32,
-    )  # (L,)
+    # Compute rewards safely, ensuring no NaN values
+    reward_list = []
+    for i in range(L):
+        if i + 1 < len(cgm_vals):
+            glucose_val = cgm_vals[i + 1]
+            reward_val = evaluate_single_glucose(glucose_val)
+            # Ensure reward is finite (should always be, but double-check)
+            if not _is_finite(reward_val):
+                reward_val = REWARD_PAD_VALUE
+            reward_list.append(reward_val)
+        else:
+            # Fallback: if index out of bounds, use padding value
+            reward_list.append(REWARD_PAD_VALUE)
+    reward_long = torch.tensor(reward_list, dtype=torch.float32)  # (L,)
 
     # Final cleanup: Replace any remaining NaN/Inf values with appropriate padding
     # Observations: replace NaN/Inf with padding value
