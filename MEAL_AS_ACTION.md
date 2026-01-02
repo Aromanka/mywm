@@ -82,7 +82,10 @@ reward: (N, T)              # 标量reward
 ```python
 import torch
 
-dataset = torch.load("mywm/data/dataset.pt")
+# 注意：PyTorch 2.6+ 需要显式设置 weights_only=False
+# （因为 TensorDict 不在默认安全列表中，但这是你自己生成的数据，可以信任）
+dataset = torch.load("mywm/data/dataset.pt", weights_only=False)
+
 # 取第一个 episode
 obs = dataset["obs"][0]      # (257, 38) - 包含未来CGM窗口
 action = dataset["action"][0]  # (257, 13)
@@ -114,7 +117,7 @@ for t in meal_timesteps:
 import torch
 import matplotlib.pyplot as plt
 
-dataset = torch.load("mywm/data/dataset.pt")
+dataset = torch.load("mywm/data/dataset.pt", weights_only=False)
 action = dataset["action"]  # (N, T, 13)
 
 # 计算每个时间步有餐食的比例
