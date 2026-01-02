@@ -179,37 +179,48 @@
 		"2025-07-13": 13242
 	},
 	"food_data": {
-		"一日三餐的记录：2025-07-30": {
-			"早餐B": {},
-			"午餐L": {
-				"time": "第一口的具体时间hh:mm:ss",
+		"2025-07-11": {
+			"L": {
+				"time": "12:36:00",
 				"food_items": [
 					{
-						"img_names": "XL004F\\20250730XL004L-1-1.jpg; XL004F\\20250730XL004L-1-2.jpg",
-						"food_name": "rice with roasted meat and vegetables",
-						"ingredients": "rice, roasted meat, broccoli, banana",
-						"recipe": "1. cook rice; 2. roast meat; 3. steam broccoli; 4. slice banana; 5. serve together.",
+						"img_names": "20250711XL001L-2-1.jpg; 20250711XL001L-1-1.jpg",
+						"food_name": "三明治套餐",
+						"ingredients": "#Ingredients#; - 全麦面包; - 鸡蛋; - 牛油果; - 芝士; - 生菜; - 调味酱（如蛋黄酱或沙拉酱）; - 咖啡（含牛奶）",
+						"recipe": "1. 准备全麦面包，将其切成两片。; 2. 在一片面包上涂抹调味酱。; 3. 加入煎好的鸡蛋、切片的牛油果、芝士片和生菜。; 4. 盖上另一片面包，轻轻按压。; 5. 将制作好的三明治对半切开，装盘。; 6. 准备一杯含牛奶的咖啡，作为饮品搭配。",
 						"nutrition": [
 							[
-								"name",
-								"amount",
-								"mass",
-								"calories",
-								"fat",
-								"carbs",
-								"protein",
-								"RDS",
-								"SDS",
-								"RS",
-								"fiber",
-								"amylose",
-								"amylopectin"
+								"全麦面包",
+								"2片",
+								"80",
+								"320",
+								"6",
+								"55",
+								"10",
+								"10",
+								"30",
+								"5",
+								"8",
+								"10",
+								"20"
 							]
 						],
-						"total_mass": "300g",
-						"total_mass_original": "这两项一般用不到 N/A",
-						"total_mass_residues": "这两项一般用不到 N/A"
-					},
+						"total_nutrition": [
+							0.0,
+							0.0,
+							460.0,
+							780.0,
+							37.2,
+							77.4,
+							25.5,
+							13.899999999999999,
+							41.7,
+							9.2,
+							14.0,
+							12.399999999999999,
+							30.0
+						]
+					}
 				]
 			},
 			"晚餐D": {}

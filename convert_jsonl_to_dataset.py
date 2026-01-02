@@ -6,22 +6,35 @@ Schema reference:
 - `mywm/data/字段解释_v16.json`
 
 User requirements implemented:
-- **state / observation**: merge `metadata`, `cgm_data`, `sleep_data`, `steps_data`, `heart_rate_data`
-  into a single numeric vector per CGM timestamp. The exact vectorization is left as TODO
-  (placeholder functions), but the pipeline is runnable and shape-compatible.
-- **action**: use `food_data` as the action source. We extract a fixed-length numeric vector per
-  transition, currently based on summing `food_items[*].total_nutrition` (if present); the exact
-  mapping can be customized later (placeholder hooks included).
-- **exercise_data**: ignored.
+- **state / observation** (STATE_DIM=1): Merge `metadata`, `cgm_data`, `sleep_data`, `steps_data`, 
+  `heart_rate_data` into a single numeric vector per CGM timestamp. 
+  Current placeholder: only [cgm_value]. TODO: Expand to full feature set.
+  
+- **action** (ACTION_DIM=13): Each MEAL ("B"=breakfast, "L"=lunch, "D"=dinner) is ONE action.
+  Encoded as total_nutrition vector: [name, amount, mass, calories, fat, carbs, protein,
+                                       RDS, SDS, RS, fiber, amylose, amylopectin]
+  If a meal has multiple food_items, their total_nutrition arrays are summed.
+  Meals are aligned to CGM intervals: meal at time t_meal goes into interval [cgm_i, cgm_{i+1})
+  where cgm_i <= t_meal < cgm_{i+1}.
+  
+- **reward**: Aligned with actions (one reward per transition/interval).
+  Current placeholder: delta-CGM (cgm_{t+1} - cgm_t). TODO: Replace with custom reward function.
+  
+- **exercise_data**: Ignored in current version.
 
 Output:
 - a single `.pt` file containing a TensorDict with keys: obs, action, reward (term optional)
-  shaped (N, T, ...), where N is number of chunks across all JSONL lines and T=chunk_transitions+1.
+  shaped (N, T, ...), where:
+  - N = number of chunks across all JSONL lines
+  - T = chunk_transitions + 1 (e.g., 257 for chunk_transitions=256)
+  - obs: (N, T, STATE_DIM)
+  - action: (N, T, ACTION_DIM)
+  - reward: (N, T)
 
-Notes:
-- Timeline is based on `cgm_data` samples (timestamp, value). We build transitions between
-  consecutive CGM samples.
-- Reward is currently a simple placeholder: delta-CGM (cgm[t+1] - cgm[t]). Replace if needed.
+Timeline structure:
+- Based on `cgm_data` samples (timestamp, value), which form M consecutive observations.
+- Transitions L = M - 1, each spanning interval [cgm_i, cgm_{i+1}).
+- Meals are event-driven: assigned to the CGM interval containing their timestamp.
 """
 
 from __future__ import annotations
@@ -44,9 +57,19 @@ from prepare_long_trajectories import chunk_long_trajectory_to_episodes
 
 ISO_TS = "%Y-%m-%dT%H:%M:%S"
 
-# Fixed dimensions for state/action vectors across all records
-STATE_DIM = 1  # Currently: [cgm_value]. TODO: Expand when you implement full state vectorizer.
-ACTION_DIM = 13  # Length of total_nutrition array (observed in data). Adjust if needed.
+# ========== Fixed Dimensions for State/Action Vectors ==========
+# These must be constant across all JSONL records to enable batching.
+
+# STATE_DIM: Dimension of observation vector at each timestep
+# Currently: 1 (only cgm_value). 
+# TODO: Expand to include metadata (age, gender, BMI, ...), sleep quality, steps, heart rate, etc.
+STATE_DIM = 1
+
+# ACTION_DIM: Dimension of meal action vector
+# Corresponds to total_nutrition array: [name, amount, mass, calories, fat, carbs, protein,
+#                                         RDS, SDS, RS, fiber, amylose, amylopectin]
+# Each meal ("B"=breakfast, "L"=lunch, "D"=dinner) is encoded as a 13-dim nutrition vector.
+ACTION_DIM = 13
 
 
 def _parse_iso(ts: str) -> datetime:
@@ -80,8 +103,15 @@ def _is_finite(x: float) -> bool:
 
 @dataclass(frozen=True)
 class MealEvent:
+    """
+    Represents ONE meal action (e.g., breakfast "B", lunch "L", or dinner "D").
+    
+    Attributes:
+        ts: Datetime when the meal was consumed (date + time, e.g., "2025-07-11T12:36:00")
+        vec: Action vector (ACTION_DIM=13 dimensions) encoding the meal's total nutrition
+    """
     ts: datetime
-    vec: torch.Tensor  # (act_dim,)
+    vec: torch.Tensor  # (ACTION_DIM,)
 
 
 def state_vector_placeholder(
@@ -106,13 +136,18 @@ def state_vector_placeholder(
     return vec
 
 
-def action_vector_placeholder_from_food_items(food_items: List[Dict[str, Any]]) -> torch.Tensor:
+def action_vector_from_meal(food_items: List[Dict[str, Any]]) -> torch.Tensor:
     """
-    TODO: Replace with your own action encoding.
-
+    Extract action vector from ONE MEAL (e.g., "B", "L", or "D").
+    
+    A meal is represented by its total nutritional content (13-dim vector):
+    - [name, amount, mass, calories, fat, carbs, protein, RDS, SDS, RS, fiber, amylose, amylopectin]
+    
     Current behavior:
-    - Sum `food_items[*].total_nutrition` if present and list-like.
-    - Always returns ACTION_DIM dimensions (zero-padded if no data).
+    - If a meal contains multiple food_items, sum their total_nutrition arrays.
+    - Always returns ACTION_DIM (13) dimensions (zero-padded if no data).
+    
+    TODO: Replace with your own meal encoding if needed.
     
     IMPORTANT: Must return exactly ACTION_DIM dimensions for all records.
     """
@@ -130,14 +165,27 @@ def action_vector_placeholder_from_food_items(food_items: List[Dict[str, Any]]) 
 
 def extract_food_events(food_data: Dict[str, Any]) -> List[MealEvent]:
     """
-    food_data example (observed in jsonl):
+    Extract meal events from food_data.
+    
+    Each meal ("B"=breakfast, "L"=lunch, "D"=dinner) becomes ONE action event.
+    
+    food_data structure:
       {
         "2025-07-11": {
-          "L": {"time": "12:36:00", "food_items": [ ... ]},
-          "D": {"time": "19:01:00", "food_items": [ ... ]},
+          "L": {"time": "12:36:00", "food_items": [...]},
+          "D": {"time": "19:01:00", "food_items": [...]},
+        },
+        "2025-07-12": {
+          "B": {"time": "08:20:00", "food_items": [...]},
+          ...
         },
         ...
       }
+    
+    Returns:
+        List of MealEvent, each with:
+        - ts: datetime of the meal (date + time)
+        - vec: action vector (ACTION_DIM=13 dimensions) representing total nutrition
     """
     events: List[MealEvent] = []
     if not isinstance(food_data, dict):
@@ -147,7 +195,7 @@ def extract_food_events(food_data: Dict[str, Any]) -> List[MealEvent]:
         if not isinstance(meals, dict):
             continue
         day = _parse_date(day_str)
-        for meal_name, meal in meals.items():
+        for meal_name, meal in meals.items():  # meal_name: "B", "L", "D", etc.
             if not isinstance(meal, dict):
                 continue
             t_str = meal.get("time", None)
@@ -161,7 +209,8 @@ def extract_food_events(food_data: Dict[str, Any]) -> List[MealEvent]:
             food_items = meal.get("food_items", []) or []
             if not isinstance(food_items, list) or len(food_items) == 0:
                 continue
-            vec = action_vector_placeholder_from_food_items(food_items)
+            # Convert this meal to an action vector
+            vec = action_vector_from_meal(food_items)
             events.append(MealEvent(ts=dt, vec=vec))
 
     events.sort(key=lambda e: e.ts)
@@ -233,34 +282,53 @@ def build_long_trajectory_from_record(record: Dict[str, Any]) -> Tuple[torch.Ten
     M = obs_long.shape[0]
     L = M - 1
 
-    # Initialize action_long as zeros; later we add meal vectors to the interval that contains the meal time.
+    # Initialize action_long as zeros; we'll assign meal vectors to their corresponding CGM intervals.
     action_long = torch.zeros((L, act_dim), dtype=torch.float32)
 
-    # Align meals:
-    # For each event at time t_event, find i such that pts[i].ts <= t_event < pts[i+1].ts
-    # and add its vector to action_long[i].
+    # ========== Time Alignment: Meals → CGM Intervals ==========
+    # Timeline structure:
+    #   obs:    o_0 -------- o_1 -------- o_2 -------- ... -------- o_{M-1}
+    #           [cgm_0]      [cgm_1]      [cgm_2]                   [cgm_{M-1}]
+    #   action:      a_0          a_1          a_2        ...    a_{L-1}
+    #   reward:      r_0          r_1          r_2        ...    r_{L-1}
+    #
+    # Each action a_i represents what happened during interval [cgm_i, cgm_{i+1}).
+    # For each meal at time t_meal, we find interval i such that:
+    #     cgm_times[i] <= t_meal < cgm_times[i+1]
+    # and assign (or accumulate if multiple meals fall in same interval) the meal vector to action_long[i].
+    #
+    # Note: Typically B/L/D are hours apart, so they rarely collide in the same CGM interval
+    # (CGM sampling is usually 5-15 min). If collision occurs, we sum the nutrition vectors.
     if events:
         cgm_times = [t for (t, _) in pts]
-        j = 0
+        j = 0  # current CGM interval index
         for ev in events:
-            # advance j until next interval might contain event
+            # Advance j to find the interval containing this meal
             while j + 1 < len(cgm_times) and cgm_times[j + 1] <= ev.ts:
                 j += 1
             if j >= L:
+                # Meal is after the last CGM point; skip
                 continue
             if not (cgm_times[j] <= ev.ts < cgm_times[j + 1]):
-                # if event is before first cgm timestamp, skip
+                # Meal is before the first CGM timestamp; skip
                 continue
+            
             v = ev.vec
             if v.numel() < act_dim:
+                # Should not happen if action_vector_from_meal always returns ACTION_DIM
                 tmp = torch.zeros((act_dim,), dtype=torch.float32)
                 tmp[: v.numel()] = v
                 v = tmp
+            # Assign meal vector to this CGM interval
+            # Note: += handles rare case of multiple meals in same interval
             action_long[j] += v.to(dtype=torch.float32)
 
-    # Reward placeholder: delta CGM value (next - current)
+    # ========== Reward: Aligned with Actions ==========
+    # Reward r_i corresponds to the outcome of action a_i (meal in interval [cgm_i, cgm_{i+1})).
+    # Current placeholder: r_i = cgm_{i+1} - cgm_i (blood glucose change).
+    # TODO: Replace with your reward function (e.g., penalize spikes, reward stable glucose).
     cgm_vals = torch.tensor([_safe_float(v) for (_, v) in pts], dtype=torch.float32)  # (M,)
-    reward_long = cgm_vals[1:] - cgm_vals[:-1]  # (L,)
+    reward_long = cgm_vals[1:] - cgm_vals[:-1]  # (L,) = delta CGM
 
     return obs_long, action_long, reward_long
 
