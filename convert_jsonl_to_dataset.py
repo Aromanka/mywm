@@ -78,6 +78,12 @@ STATE_DIM = None  # Set during runtime based on data
 # Each meal ("B"=breakfast, "L"=lunch, "D"=dinner) is encoded as a 13-dim nutrition vector.
 ACTION_DIM = 13
 
+# ========== Padding Values ==========
+# Values used to replace NaN/Inf and for padding missing data
+OBS_PAD_VALUE = -1.0  # Padding value for observations (missing CGM values)
+ACTION_PAD_VALUE = 0.0  # Padding value for actions (missing/invalid nutrition values)
+REWARD_PAD_VALUE = 0.0  # Padding value for rewards (missing/invalid reward values)
+
 
 def _parse_iso(ts: str) -> datetime:
     # CGM/heart_rate timestamps look like "2025-07-10T00:00:00"
@@ -182,7 +188,7 @@ def build_future_cgm_window(
         If current CGM is at 12:00, future_window_minutes=180 (3 hours),
         observation = [cgm_12:00, cgm_12:05, cgm_12:10, ..., cgm_14:55, -1, -1, ...]
     """
-    vec = torch.full((state_dim,), -1.0, dtype=torch.float32)
+    vec = torch.full((state_dim,), OBS_PAD_VALUE, dtype=torch.float32)
     
     current_time = cgm_points[current_idx][0]
     window_end_time = current_time + timedelta(minutes=future_window_minutes)
@@ -192,7 +198,11 @@ def build_future_cgm_window(
         ts, val = cgm_points[i]
         if ts < window_end_time:
             if filled_count < state_dim:
-                vec[filled_count] = _safe_float(val)
+                float_val = _safe_float(val)
+                # Replace NaN/Inf with padding value
+                if not _is_finite(float_val):
+                    float_val = OBS_PAD_VALUE
+                vec[filled_count] = float_val
                 filled_count += 1
         else:
             break
@@ -220,6 +230,8 @@ def action_vector_from_meal(food_items: List[Dict[str, Any]]) -> torch.Tensor:
         tn = it.get("total_nutrition", None)
         if isinstance(tn, list) and len(tn) > 0:
             vals = [_safe_float(v) for v in tn]
+            # Replace NaN/Inf with padding value (no nutrition contribution)
+            vals = [v if _is_finite(v) else ACTION_PAD_VALUE for v in vals]
             # Add to out, truncating if tn is longer than ACTION_DIM
             n = min(len(vals), ACTION_DIM)
             for i in range(n):
@@ -419,6 +431,14 @@ def build_long_trajectory_from_record(
         [evaluate_single_glucose(cgm_vals[i+1]) for i in range(L)],
         dtype=torch.float32,
     )  # (L,)
+
+    # Final cleanup: Replace any remaining NaN/Inf values with appropriate padding
+    # Observations: replace NaN/Inf with padding value
+    obs_long = torch.nan_to_num(obs_long, nan=OBS_PAD_VALUE, posinf=OBS_PAD_VALUE, neginf=OBS_PAD_VALUE)
+    # Actions: replace NaN/Inf with padding value
+    action_long = torch.nan_to_num(action_long, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
+    # Rewards: replace NaN/Inf with padding value
+    reward_long = torch.nan_to_num(reward_long, nan=REWARD_PAD_VALUE, posinf=REWARD_PAD_VALUE, neginf=REWARD_PAD_VALUE)
 
     return obs_long, action_long, reward_long
 
