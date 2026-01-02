@@ -35,18 +35,18 @@ from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import torch
-try:
-    from tensordict import TensorDict  # type: ignore
+from tensordict import TensorDict  # type: ignore
 
-    _HAS_TENSORDICT = True
-except Exception:  # pragma: no cover
-    TensorDict = None  # type: ignore
-    _HAS_TENSORDICT = False
+_HAS_TENSORDICT = True
 
 from prepare_long_trajectories import chunk_long_trajectory_to_episodes
 
 
 ISO_TS = "%Y-%m-%dT%H:%M:%S"
+
+# Fixed dimensions for state/action vectors across all records
+STATE_DIM = 1  # Currently: [cgm_value]. TODO: Expand when you implement full state vectorizer.
+ACTION_DIM = 13  # Length of total_nutrition array (observed in data). Adjust if needed.
 
 
 def _parse_iso(ts: str) -> datetime:
@@ -98,8 +98,12 @@ def state_vector_placeholder(
 
     Minimal runnable baseline:
     - [cgm_value]
+    
+    IMPORTANT: Must return exactly STATE_DIM dimensions for all records.
     """
-    return torch.tensor([_safe_float(cgm_value)], dtype=torch.float32)
+    vec = torch.zeros(STATE_DIM, dtype=torch.float32)
+    vec[0] = _safe_float(cgm_value)
+    return vec
 
 
 def action_vector_placeholder_from_food_items(food_items: List[Dict[str, Any]]) -> torch.Tensor:
@@ -107,22 +111,20 @@ def action_vector_placeholder_from_food_items(food_items: List[Dict[str, Any]]) 
     TODO: Replace with your own action encoding.
 
     Current behavior:
-    - Sum `food_items[*].total_nutrition` if present and list-like (length D).
-    - If absent/unparseable, return zeros of dimension 1.
+    - Sum `food_items[*].total_nutrition` if present and list-like.
+    - Always returns ACTION_DIM dimensions (zero-padded if no data).
+    
+    IMPORTANT: Must return exactly ACTION_DIM dimensions for all records.
     """
-    vecs: List[torch.Tensor] = []
+    out = torch.zeros(ACTION_DIM, dtype=torch.float32)
     for it in food_items or []:
         tn = it.get("total_nutrition", None)
         if isinstance(tn, list) and len(tn) > 0:
             vals = [_safe_float(v) for v in tn]
-            vecs.append(torch.tensor(vals, dtype=torch.float32))
-    if not vecs:
-        return torch.zeros((1,), dtype=torch.float32)
-    # pad to max dim among items (rare, but keep safe)
-    d = max(v.numel() for v in vecs)
-    out = torch.zeros((d,), dtype=torch.float32)
-    for v in vecs:
-        out[: v.numel()] += v
+            # Add to out, truncating if tn is longer than ACTION_DIM
+            n = min(len(vals), ACTION_DIM)
+            for i in range(n):
+                out[i] += vals[i]
     return out
 
 
@@ -167,9 +169,10 @@ def extract_food_events(food_data: Dict[str, Any]) -> List[MealEvent]:
 
 
 def _infer_act_dim(events: List[MealEvent]) -> int:
+    """Infer action dimension from food events. Should always be ACTION_DIM now."""
     if not events:
-        return 1
-    return max(int(e.vec.numel()) for e in events)
+        return ACTION_DIM
+    return ACTION_DIM  # All events now have fixed dimension
 
 
 def build_long_trajectory_from_record(record: Dict[str, Any]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
