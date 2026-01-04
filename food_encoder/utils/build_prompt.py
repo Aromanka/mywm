@@ -1,3 +1,6 @@
+import os
+from typing import List, Dict, Optional
+
 # utils
 target_fields_affine = {
     'food_name': "#Food name#",
