@@ -10,8 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # 导入大模型相关
 from transformers import AutoProcessor, AutoModelForVision2Seq
-from ge_data.ge_hidden_states import build_content_list
-from utils.build_prompt import build_prompt
+from utils.build_prompt import build_prompt, build_content_list
 
 # 导入VAE相关
 # 将vae目录添加到路径，以便使用相对导入（与test_model.py相同的方式）
