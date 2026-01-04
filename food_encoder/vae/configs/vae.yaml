@@ -1,0 +1,29 @@
+model_params:
+  name: 'VanillaVAE'
+  input_dim: 4096  # hidden states维度
+  latent_dim: 256  # 从config.py读取或手动指定
+  hidden_dims: [4096, 4096, 2048, 2048, 1024, 512]  # MLP编码器/解码器隐藏层维度
+
+data_params:
+  hidden_states_path: './data_gen/hidden_states.pt'
+  train_batch_size: 64
+  val_batch_size: 64
+  train_split: 0.8  # 训练集比例
+  val_split: 0.1    # 验证集比例
+  num_workers: 8
+
+exp_params:
+  LR: 1e-4
+  weight_decay: 0.0
+  scheduler_gamma: 0.95
+  kld_weight: 0.00025
+  manual_seed: 1265
+
+trainer_params:
+  gpus: [0]
+  max_epochs: 50
+
+logging_params:
+  save_dir: "logs/"
+  name: "VanillaVAE_HiddenStates"
+  
