@@ -1,1 +1,13 @@
 data/*
+.ipynb_checkpoints/
+__pycache__/__init__.cpython-310.pyc
+__pycache__/mlp.cpython-310.pyc
+__pycache__/model_utils.cpython-310.pyc
+__pycache__/prepare_long_trajectories.cpython-310.pyc
+__pycache__/pwm.cpython-310.pyc
+__pycache__/world_model.cpython-310.pyc
+checkpoints/
+encoded_data/
+pwm/__pycache__/
+pwm/config/
+pwm/utils/__pycache__/
