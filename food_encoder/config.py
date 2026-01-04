@@ -80,9 +80,6 @@ foury_file_path = {
 }
 
 # =================VAE训练配置=================
-# VAE潜在空间维度（默认值，可在yaml配置文件中覆盖）
-VAE_LATENT_DIM = 128
-# Hidden states文件路径
-VAE_HIDDEN_STATES_PATH = "./ge_data/hidden_states.pt"
+VAE_HIDDEN_STATES_PATH = "/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/encoders/action_encoder/data_gen/hidden_states.pt"
 VAE_CHECKPOINT_PATH = r"/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/encoders/action_encoder/logs/VanillaVAE/version_10/checkpoints/last.ckpt"
-VAE_CONFIG_PATH = r"./vae/configs/vae.yaml"
+VAE_CONFIG_PATH = r"/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/mywm/food_encoder/vae/configs/vae.yaml"
