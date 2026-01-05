@@ -314,7 +314,11 @@ def action_vector_from_meal(
             for path in img_path:
                 if isinstance(path, str) and os.path.exists(path):
                     image_paths.append(path)
-        print(f"Image Path: {img_path}, img_path: {img_path}")
+        print(f"Image Path: {image_paths}, img_path: {img_path}")
+        print("food_items")
+        print(food_items)
+        print("item")
+        print(item)
     
     if not image_paths:
         # No images available, return zero vector
