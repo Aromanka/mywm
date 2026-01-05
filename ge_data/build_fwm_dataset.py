@@ -316,8 +316,10 @@ def action_vector_from_meal(
     
     if not image_paths:
         # No images available, return zero vector
-        print("No images available, returning zero vector")
+        # print("No images available, returning zero vector")
         return torch.zeros(ACTION_DIM, dtype=torch.float32), []
+
+    print(f"Images Available: {image_paths}")
     
     # Resize images to 512x512
     resized_paths: List[str] = []
