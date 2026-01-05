@@ -9,8 +9,8 @@ User requirements implemented:
 - **metadata** (METADATA_DIM=fixed): Each timestep contains metadata vector extracted from
   the JSONL record's "metadata" field. Currently returns zero tensor (placeholder).
   
-- **cgm** (CGM_DIM=1): Each timestep contains the current CGM value (single scalar).
-  - cgm[i] = cgm_value at timestamp i
+- **cgm** (CGM_DIM=36): Each timestep contains a CGM vector of CGM_DIM dimensions.
+  - cgm[i] = CGM vector at timestamp i (repeated from single CGM value)
   
 - **action** (ACTION_DIM=256): Each MEAL ("B"=breakfast, "L"=lunch, "D"=dinner) is ONE action.
   Encoded as VAE latent vector (256-dim) from food images + prompt.
@@ -31,7 +31,7 @@ Output:
   - N = number of chunks across all JSONL lines
   - T = chunk_transitions + 1 (e.g., 257 for chunk_transitions=256)
   - metadata: (N, T, METADATA_DIM)
-  - cgm: (N, T, CGM_DIM=1)
+  - cgm: (N, T, CGM_DIM)
   - action: (N, T, ACTION_DIM)
   - pred: (N, T, PRED_DIM)
 
@@ -491,7 +491,7 @@ def build_long_trajectory_from_record(
     
     Returns:
         metadata_long: (M, METADATA_DIM) - metadata vector for each timestep
-        cgm_long: (M, CGM_DIM=1) - CGM value for each timestep
+        cgm_long: (M, CGM_DIM) - CGM vector for each timestep
         action_long: (L, ACTION_DIM) - action vectors for each transition
         pred_long: (L, pred_dim) - future CGM values (prediction target) for each transition
     """
@@ -531,9 +531,12 @@ def build_long_trajectory_from_record(
     metadata_vec = extract_metadata(metadata_dict, metadata_dim=METADATA_DIM)
     metadata_long = metadata_vec.unsqueeze(0).repeat(M, 1)  # (M, METADATA_DIM)
 
-    # Build CGM vectors per CGM timestamp (single scalar value)
+    # Build CGM vectors per CGM timestamp
+    # Each CGM value is expanded to CGM_DIM dimensions
     cgm_vals = [_safe_float(v) for (_, v) in pts]  # (M,)
-    cgm_long = torch.tensor(cgm_vals, dtype=torch.float32).unsqueeze(-1)  # (M, 1)
+    cgm_vals_tensor = torch.tensor(cgm_vals, dtype=torch.float32)  # (M,)
+    # Expand each scalar value to CGM_DIM dimensions by repeating
+    cgm_long = cgm_vals_tensor.unsqueeze(-1).repeat(1, CGM_DIM)  # (M, CGM_DIM)
 
     # Initialize action_long as zeros; we'll assign meal vectors to their corresponding CGM intervals.
     action_long = torch.zeros((L, act_dim), dtype=torch.float32)

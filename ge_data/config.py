@@ -15,8 +15,8 @@ to enable batching.
 METADATA_DIM = 64  # Placeholder dimension, can be adjusted later
 
 # CGM_DIM: Dimension of CGM observation at each timestep
-# Currently a single scalar value (CGM reading at that timestamp).
-CGM_DIM = 1
+# Each timestep contains a CGM vector of this dimension.
+CGM_DIM = 36
 
 # ACTION_DIM: Dimension of meal action vector
 # Corresponds to VAE latent code (256-dim) from food images + prompt.
