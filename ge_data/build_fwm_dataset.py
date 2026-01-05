@@ -6,13 +6,11 @@ Schema reference:
 - `mywm/data/字段解释_v16.json`
 
 User requirements implemented:
-- **state / observation** (STATE_DIM=dynamic): Each observation contains FUTURE CGM values within 
-  a time window (default 3 hours = 180 minutes). 
-  - obs[i] = [cgm_i, cgmt_{i+1}, ..., cgm_{i+k}, -1, -1, ...] where all cgm points fall within 
-    the time window [timestamp_i, timestamp_i + future_window_minutes].
-  - Padded with -1 if fewer CGM points available (e.g., at trajectory end).
-  - STATE_DIM is inferred from median CGM sampling interval and future_window_minutes.
-  - TODO: Optionally append other features (metadata, sleep, steps, heart_rate) after CGM sequence.
+- **metadata** (METADATA_DIM=fixed): Each timestep contains metadata vector extracted from
+  the JSONL record's "metadata" field. Currently returns zero tensor (placeholder).
+  
+- **cgm** (CGM_DIM=1): Each timestep contains the current CGM value (single scalar).
+  - cgm[i] = cgm_value at timestamp i
   
 - **action** (ACTION_DIM=256): Each MEAL ("B"=breakfast, "L"=lunch, "D"=dinner) is ONE action.
   Encoded as VAE latent vector (256-dim) from food images + prompt.
@@ -21,21 +19,21 @@ User requirements implemented:
   Meals are aligned to CGM intervals: meal at time t_meal goes into interval [cgm_i, cgm_{i+1})
   where cgm_i <= t_meal < cgm_{i+1}.
   
-- **reward**: Aligned with actions (one reward per transition/interval).
-  Reward = blood glucose quality score of cgm_{t+1} (result after executing action at time t).
-  Score ∈ [0, 1]: optimal at glucose=5.0 mmol/L, linearly decreasing for values farther from 5.0,
-  and 0 for glucose < 3.9 or > 7.8 (clinical unhealthy range).
+- **pred**: Aligned with actions (one prediction per transition/interval).
+  pred = future CGM values (cgm_{t+1}, cgm_{t+2}, ..., cgm_{t+pred_dim}) after executing action at time t.
+  This is the target for world model prediction. Dimension is configurable (default: 5).
   
 - **exercise_data**: Ignored in current version.
 
 Output:
-- a single `.pt` file containing a TensorDict with keys: obs, action, reward (term optional)
+- a single `.pt` file containing a TensorDict with keys: metadata, cgm, action, pred (term optional)
   shaped (N, T, ...), where:
   - N = number of chunks across all JSONL lines
   - T = chunk_transitions + 1 (e.g., 257 for chunk_transitions=256)
-  - obs: (N, T, STATE_DIM)
+  - metadata: (N, T, METADATA_DIM)
+  - cgm: (N, T, CGM_DIM=1)
   - action: (N, T, ACTION_DIM)
-  - reward: (N, T)
+  - pred: (N, T, PRED_DIM)
 
 Timeline structure:
 - Based on `cgm_data` samples (timestamp, value), which form M consecutive observations.
@@ -56,7 +54,7 @@ import traceback
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 import torch
 from tensordict import TensorDict  # type: ignore
@@ -69,8 +67,6 @@ except ImportError:
         return iterable
 
 _HAS_TENSORDICT = True
-
-from prepare_long_trajectories import chunk_long_trajectory_to_episodes
 
 # Import food encoder modules
 # Add project root directory to path to import food_encoder module
@@ -87,22 +83,31 @@ ISO_TS = "%Y-%m-%dT%H:%M:%S"
 # ========== Fixed Dimensions for State/Action Vectors ==========
 # These must be constant across all JSONL records to enable batching.
 
-# STATE_DIM: Dimension of observation vector at each timestep
-# Will be computed dynamically based on future_window_minutes and CGM sampling rate.
-# Observation = [cgm_current, cgm_current+1, ..., cgm_current+k] where all points within future window.
-# Padded with -1 if fewer points available.
-STATE_DIM = None  # Set during runtime based on data
+# METADATA_DIM: Dimension of metadata vector at each timestep
+# Extracted from JSONL record's "metadata" field via extract_metadata function.
+# Currently returns zero tensor (placeholder).
+METADATA_DIM = 64  # Placeholder dimension, can be adjusted later
+
+# CGM_DIM: Dimension of CGM observation at each timestep
+# Currently a single scalar value (CGM reading at that timestamp).
+CGM_DIM = 1
 
 # ACTION_DIM: Dimension of meal action vector
 # Corresponds to VAE latent code (256-dim) from food images + prompt.
 # Each meal ("B"=breakfast, "L"=lunch, "D"=dinner) is encoded as a 256-dim VAE latent vector.
 ACTION_DIM = 256  # VAE latent_dim
 
+# PRED_DIM: Dimension of prediction target vector
+# Each prediction contains future CGM values (cgm_{t+1}, cgm_{t+2}, ..., cgm_{t+pred_dim}).
+# Default: 5 (predict next 5 CGM values)
+PRED_DIM = 5  # Default prediction horizon
+
 # ========== Padding Values ==========
 # Values used to replace NaN/Inf and for padding missing data
-OBS_PAD_VALUE = -1.0  # Padding value for observations (missing CGM values)
+METADATA_PAD_VALUE = 0.0  # Padding value for metadata (missing metadata values)
+CGM_PAD_VALUE = -1.0  # Padding value for CGM (missing CGM values)
 ACTION_PAD_VALUE = 0.0  # Padding value for actions (missing/invalid nutrition values)
-REWARD_PAD_VALUE = 0.0  # Padding value for rewards (missing/invalid reward values)
+PRED_PAD_VALUE = -1.0  # Padding value for predictions (missing/invalid CGM predictions)
 
 
 def _parse_iso(ts: str) -> datetime:
@@ -176,6 +181,23 @@ def resize_image_to_512x512(image_path: str, output_path: Optional[str] = None) 
         raise ValueError(f"Failed to resize image {image_path}: {e}")
 
 
+def extract_metadata(metadata_dict: Dict[str, Any], metadata_dim: int = METADATA_DIM) -> torch.Tensor:
+    """
+    Extract metadata vector from JSONL record's "metadata" field.
+    
+    Args:
+        metadata_dict: Dictionary from JSONL record's "metadata" field
+        metadata_dim: Target dimension for metadata vector
+    
+    Returns:
+        Tensor of shape (metadata_dim,) containing metadata features.
+        Currently returns zero tensor as placeholder.
+    """
+    # TODO: Implement actual metadata extraction logic
+    # For now, return zero tensor
+    return torch.zeros(metadata_dim, dtype=torch.float32)
+
+
 def evaluate_single_glucose(glucose: float) -> float:
     """
     Evaluate the quality of a single blood glucose value.
@@ -228,50 +250,6 @@ class MealEvent:
     image_paths: List[str]  # For reference/debugging
 
 
-def build_future_cgm_window(
-    current_idx: int,
-    cgm_points: List[Tuple[datetime, float]],
-    future_window_minutes: int,
-    state_dim: int,
-) -> torch.Tensor:
-    """
-    Build observation vector: future CGM values within a time window.
-    
-    Args:
-        current_idx: Index of current CGM point in cgm_points
-        cgm_points: List of (timestamp, cgm_value) sorted by timestamp
-        future_window_minutes: Time window length in minutes
-        state_dim: Fixed dimension for the observation vector (max possible CGM points in window)
-    
-    Returns:
-        Tensor of shape (state_dim,) containing:
-        - cgm_points within [current_time, current_time + future_window_minutes]
-        - Padded with -1 if fewer points available
-    
-    Example:
-        If current CGM is at 12:00, future_window_minutes=180 (3 hours),
-        observation = [cgm_12:00, cgm_12:05, cgm_12:10, ..., cgm_14:55, -1, -1, ...]
-    """
-    vec = torch.full((state_dim,), OBS_PAD_VALUE, dtype=torch.float32)
-    
-    current_time = cgm_points[current_idx][0]
-    window_end_time = current_time + timedelta(minutes=future_window_minutes)
-    
-    filled_count = 0
-    for i in range(current_idx, len(cgm_points)):
-        ts, val = cgm_points[i]
-        if ts < window_end_time:
-            if filled_count < state_dim:
-                float_val = _safe_float(val)
-                # Replace NaN/Inf with padding value
-                if not _is_finite(float_val):
-                    float_val = OBS_PAD_VALUE
-                vec[filled_count] = float_val
-                filled_count += 1
-        else:
-            break
-    
-    return vec
 
 
 def action_vector_from_meal(
@@ -507,26 +485,30 @@ def build_long_trajectory_from_record(
     image_encoder: Optional[ImageEncoder] = None,
     temp_dir: Optional[str] = None,
     encoding_stats: Optional[Dict[str, Any]] = None,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    pred_dim: int = PRED_DIM,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """
-    Build (obs_long, action_long, reward_long) from one JSONL line.
+    Build (metadata_long, cgm_long, action_long, pred_long) from one JSONL line.
 
     Timeline:
     - Based on cgm_data sorted by timestamp.
-    - obs_long length M, transitions L=M-1.
+    - metadata_long and cgm_long length M, transitions L=M-1.
     
     Args:
         record: One JSONL record (dict)
-        future_window_minutes: Time window for future CGM observations (default 3 hours = 180 min)
+        future_window_minutes: Time window for future CGM observations (unused, kept for compatibility)
         image_encoder: ImageEncoder instance for encoding food images
         temp_dir: Temporary directory for resized images
+        encoding_stats: Optional dict to track encoding statistics
+        pred_dim: Dimension of prediction target (number of future CGM values to predict)
     
     Returns:
-        obs_long: (M, state_dim) where state_dim = max CGM points in future window
-        action_long: (L, ACTION_DIM)
-        reward_long: (L,)
+        metadata_long: (M, METADATA_DIM) - metadata vector for each timestep
+        cgm_long: (M, CGM_DIM=1) - CGM value for each timestep
+        action_long: (L, ACTION_DIM) - action vectors for each transition
+        pred_long: (L, pred_dim) - future CGM values (prediction target) for each transition
     """
-    metadata = record.get("metadata", {}) or {}
+    metadata_dict = record.get("metadata", {}) or {}
     cgm_data = record.get("cgm_data", []) or []
     sleep_data = record.get("sleep_data", {}) or {}
     steps_data = record.get("steps_data", {}) or {}
@@ -550,46 +532,31 @@ def build_long_trajectory_from_record(
     if len(pts) < 2:
         raise ValueError("Need at least 2 CGM points to form transitions.")
 
-    # Infer STATE_DIM: estimate maximum CGM points in future window
-    # Based on median sampling interval
-    if len(pts) >= 3:
-        intervals = [(pts[i+1][0] - pts[i][0]).total_seconds() / 60.0 for i in range(len(pts)-1)]
-        median_interval_minutes = sorted(intervals)[len(intervals) // 2]
-        state_dim = max(1, int(future_window_minutes / median_interval_minutes) + 2)
-    else:
-        # Fallback: assume 5-minute sampling
-        state_dim = max(1, int(future_window_minutes / 5.0) + 2)
+    M = len(pts)  # Number of CGM timesteps
+    L = M - 1  # Number of transitions
     
     # Food events -> actions aligned to CGM intervals
     events = extract_food_events(food_data, image_encoder=image_encoder, temp_dir=temp_dir, encoding_stats=encoding_stats)
     act_dim = _infer_act_dim(events)
 
-    # Build obs vectors per CGM timestamp
-    obs_vecs: List[torch.Tensor] = []
-    for i in range(len(pts)):
-        obs_vecs.append(
-            build_future_cgm_window(
-                current_idx=i,
-                cgm_points=pts,
-                future_window_minutes=future_window_minutes,
-                state_dim=state_dim,
-            )
-        )
-    obs_dim = state_dim
+    # Build metadata vectors per CGM timestamp
+    # Extract metadata once from the record (same for all timesteps, or can be time-varying)
+    metadata_vec = extract_metadata(metadata_dict, metadata_dim=METADATA_DIM)
+    metadata_long = metadata_vec.unsqueeze(0).repeat(M, 1)  # (M, METADATA_DIM)
 
-    obs_long = torch.stack([v.to(dtype=torch.float32) for v in obs_vecs], dim=0)  # (M, obs_dim)
-    M = obs_long.shape[0]
-    L = M - 1
+    # Build CGM vectors per CGM timestamp (single scalar value)
+    cgm_vals = [_safe_float(v) for (_, v) in pts]  # (M,)
+    cgm_long = torch.tensor(cgm_vals, dtype=torch.float32).unsqueeze(-1)  # (M, 1)
 
     # Initialize action_long as zeros; we'll assign meal vectors to their corresponding CGM intervals.
     action_long = torch.zeros((L, act_dim), dtype=torch.float32)
 
     # ========== Time Alignment: Meals → CGM Intervals ==========
     # Timeline structure:
-    #   obs:    o_0 -------- o_1 -------- o_2 -------- ... -------- o_{M-1}
-    #           [cgm_0]      [cgm_1]      [cgm_2]                   [cgm_{M-1}]
-    #   action:      a_0          a_1          a_2        ...    a_{L-1}
-    #   reward:      r_0          r_1          r_2        ...    r_{L-1}
+    #   metadata: m_0 -------- m_1 -------- m_2 -------- ... -------- m_{M-1}
+    #   cgm:      c_0 -------- c_1 -------- c_2 -------- ... -------- c_{M-1}
+    #   action:        a_0          a_1          a_2        ...    a_{L-1}
+    #   pred:          p_0          p_1          p_2        ...    p_{L-1}
     #
     # Each action a_i represents what happened during interval [cgm_i, cgm_{i+1}).
     # For each CGM interval i, we find all meals in [cgm_i, cgm_{i+1}) and use the LAST one.
@@ -620,41 +587,35 @@ def build_long_trajectory_from_record(
                 # Assign the last meal vector to this CGM interval
                 action_long[i] = v.to(dtype=torch.float32)
 
-    # ========== Reward: Aligned with Actions ==========
-    # Reward r_i corresponds to the outcome of action a_i (meal in interval [cgm_i, cgm_{i+1})).
-    # Reward = quality score of resulting blood glucose level (cgm_{i+1}).
-    #
-    # Scoring rule:
-    # - glucose == 5.0 mmol/L → reward = 1.0 (optimal)
-    # - glucose in [3.9, 7.8] → reward linearly scaled based on distance from 5.0
-    # - glucose < 3.9 or > 7.8 → reward = 0.0 (out of healthy range)
-    #
-    # This encourages the model to learn actions (meals) that keep glucose in healthy range.
-    cgm_vals = [_safe_float(v) for (_, v) in pts]  # (M,)
-    # Compute rewards safely, ensuring no NaN values
-    reward_list = []
+    # ========== Prediction Target: Future CGM Values ==========
+    # pred_i = [cgm_{i+1}, cgm_{i+2}, ..., cgm_{i+pred_dim}]
+    # This is the target for world model prediction.
+    pred_long = torch.full((L, pred_dim), PRED_PAD_VALUE, dtype=torch.float32)
     for i in range(L):
-        if i + 1 < len(cgm_vals):
-            glucose_val = cgm_vals[i + 1]
-            reward_val = evaluate_single_glucose(glucose_val)
-            # Ensure reward is finite (should always be, but double-check)
-            if not _is_finite(reward_val):
-                reward_val = REWARD_PAD_VALUE
-            reward_list.append(reward_val)
-        else:
-            # Fallback: if index out of bounds, use padding value
-            reward_list.append(REWARD_PAD_VALUE)
-    reward_long = torch.tensor(reward_list, dtype=torch.float32)  # (L,)
+        for j in range(pred_dim):
+            idx = i + 1 + j  # cgm_{i+1+j}
+            if idx < len(cgm_vals):
+                cgm_val = cgm_vals[idx]
+                # Ensure value is finite
+                if _is_finite(cgm_val):
+                    pred_long[i, j] = cgm_val
+                else:
+                    pred_long[i, j] = CGM_PAD_VALUE
+            else:
+                # Out of bounds: use padding value
+                pred_long[i, j] = CGM_PAD_VALUE
 
     # Final cleanup: Replace any remaining NaN/Inf values with appropriate padding
-    # Observations: replace NaN/Inf with padding value
-    obs_long = torch.nan_to_num(obs_long, nan=OBS_PAD_VALUE, posinf=OBS_PAD_VALUE, neginf=OBS_PAD_VALUE)
+    # Metadata: replace NaN/Inf with padding value
+    metadata_long = torch.nan_to_num(metadata_long, nan=METADATA_PAD_VALUE, posinf=METADATA_PAD_VALUE, neginf=METADATA_PAD_VALUE)
+    # CGM: replace NaN/Inf with padding value
+    cgm_long = torch.nan_to_num(cgm_long, nan=CGM_PAD_VALUE, posinf=CGM_PAD_VALUE, neginf=CGM_PAD_VALUE)
     # Actions: replace NaN/Inf with padding value
     action_long = torch.nan_to_num(action_long, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
-    # Rewards: replace NaN/Inf with padding value
-    reward_long = torch.nan_to_num(reward_long, nan=REWARD_PAD_VALUE, posinf=REWARD_PAD_VALUE, neginf=REWARD_PAD_VALUE)
+    # Predictions: replace NaN/Inf with padding value
+    pred_long = torch.nan_to_num(pred_long, nan=PRED_PAD_VALUE, posinf=PRED_PAD_VALUE, neginf=PRED_PAD_VALUE)
 
-    return obs_long, action_long, reward_long
+    return metadata_long, cgm_long, action_long, pred_long
 
 
 def _is_td(obj: Any) -> bool:
@@ -667,6 +628,113 @@ def _keys(obj: Any) -> List[str]:
 
 def _get(obj: Any, k: str) -> torch.Tensor:
     return obj[k]
+
+
+def chunk_long_trajectory_with_metadata_cgm(
+    *,
+    metadata_long: torch.Tensor,  # (M, metadata_dim)
+    cgm_long: torch.Tensor,  # (M, cgm_dim)
+    action_long: torch.Tensor,  # (L, act_dim)
+    pred_long: torch.Tensor,  # (L, pred_dim)
+    chunk_transitions: int,
+    stride: Optional[int] = None,
+    device: Optional[torch.device] = None,
+) -> Union["TensorDict", Dict[str, torch.Tensor]]:
+    """
+    Convert a single continuous trajectory into a batch of fixed-length episode chunks.
+    Similar to chunk_long_trajectory_to_episodes but handles metadata and cgm separately.
+
+    Output TensorDict keys and shapes:
+    - metadata: (N, T, metadata_dim) float32
+    - cgm:      (N, T, cgm_dim) float32
+    - action:   (N, T, act_dim) float32, with action[:,0]=NaN placeholder
+    - pred:     (N, T, pred_dim) float32, with pred[:,0]=NaN placeholder
+
+    Where:
+    - M = number of timesteps in the long trajectory
+    - L = M - 1 = number of transitions
+    - chunk_transitions = K (transitions per chunk)
+    - T = K + 1 (time steps per chunk)
+    - N = number of chunks
+    """
+    if stride is None:
+        stride = chunk_transitions
+    if chunk_transitions <= 0:
+        raise ValueError("chunk_transitions must be > 0")
+    if stride <= 0:
+        raise ValueError("stride must > 0")
+
+    metadata_long = torch.as_tensor(metadata_long)
+    cgm_long = torch.as_tensor(cgm_long)
+    action_long = torch.as_tensor(action_long)
+    pred_long = torch.as_tensor(pred_long)
+
+    if metadata_long.ndim != 2:
+        raise ValueError(f"metadata must be 2D (M, metadata_dim). Got {tuple(metadata_long.shape)}")
+    if cgm_long.ndim != 2:
+        raise ValueError(f"cgm must be 2D (M, cgm_dim). Got {tuple(cgm_long.shape)}")
+    if action_long.ndim != 2:
+        raise ValueError(f"action must be 2D (L, act_dim). Got {tuple(action_long.shape)}")
+    if pred_long.ndim != 2:
+        raise ValueError(f"pred must be 2D (L, pred_dim). Got {tuple(pred_long.shape)}")
+
+    M, metadata_dim = metadata_long.shape
+    M_cgm, cgm_dim = cgm_long.shape
+    L, act_dim = action_long.shape
+    
+    if M != M_cgm:
+        raise ValueError(f"metadata length M={M} must match cgm length M={M_cgm}")
+    if M != L + 1:
+        raise ValueError(f"Expected metadata/cgm length M to match action length L+1: M={M}, L={L}")
+    if pred_long.shape[0] != L:
+        raise ValueError(f"Expected pred length L to match action length L: pred={pred_long.shape[0]}, action={L}")
+    pred_dim = pred_long.shape[1]
+
+    K = chunk_transitions
+    if L < K:
+        raise ValueError(f"Long trajectory has only L={L} transitions, but chunk_transitions={K}.")
+
+    # Number of chunks such that s+K <= L
+    num_chunks = 1 + (L - K) // stride
+    T = K + 1
+
+    if device is None:
+        device = metadata_long.device
+
+    metadata = torch.empty((num_chunks, T, metadata_dim), dtype=torch.float32, device=device)
+    cgm = torch.empty((num_chunks, T, cgm_dim), dtype=torch.float32, device=device)
+    action = torch.full((num_chunks, T, act_dim), float("nan"), dtype=torch.float32, device=device)
+    pred = torch.full((num_chunks, T, pred_dim), float("nan"), dtype=torch.float32, device=device)
+
+    # Fill chunks
+    for i in range(num_chunks):
+        s = i * stride
+        # metadata and cgm: (K+1, ...)
+        metadata_chunk = metadata_long[s : s + K + 1]
+        cgm_chunk = cgm_long[s : s + K + 1]
+        act_chunk = action_long[s : s + K]  # (K, act_dim) corresponds to transitions
+        pred_chunk = pred_long[s : s + K]  # (K, pred_dim)
+
+        if metadata_chunk.shape[0] != K + 1:
+            # should not happen given num_chunks formula, but keep it safe
+            break
+
+        metadata[i] = metadata_chunk.to(device=device, dtype=torch.float32)
+        cgm[i] = cgm_chunk.to(device=device, dtype=torch.float32)
+        action[i, 1:] = act_chunk.to(device=device, dtype=torch.float32)
+        pred[i, 1:] = pred_chunk.to(device=device, dtype=torch.float32)
+
+    data: Dict[str, Any] = {
+        "metadata": metadata,
+        "cgm": cgm,
+        "action": action,
+        "pred": pred,
+    }
+    if _HAS_TENSORDICT:
+        return TensorDict(data, batch_size=[num_chunks, T])  # type: ignore[misc]
+    # Fallback: return a plain dict
+    data["_batch_size"] = torch.tensor([num_chunks, T], dtype=torch.int64)
+    return data
 
 
 def _concat_episode_batches(batches: List[Any]) -> Any:
@@ -734,6 +802,8 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                    help="Device for image encoding (cuda/cpu). Default: auto-detect.")
     p.add_argument("--temp-dir", type=str, default=None,
                    help="Temporary directory for resized images. Default: system temp.")
+    p.add_argument("--pred-dim", type=int, default=PRED_DIM,
+                   help=f"Dimension of prediction target (number of future CGM values). Default: {PRED_DIM}")
     args = p.parse_args(list(argv) if argv is not None else None)
 
     # Initialize image encoder
@@ -795,18 +865,19 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
             pbar.update(1)  # Update progress bar for each processed record
             try:
                 rec = json.loads(line)
-                obs_long, action_long, reward_long = build_long_trajectory_from_record(
+                metadata_long, cgm_long, action_long, pred_long = build_long_trajectory_from_record(
                     rec, 
                     future_window_minutes=args.future_window_minutes,
                     image_encoder=image_encoder,
                     temp_dir=temp_dir,
                     encoding_stats=encoding_stats if image_encoder is not None else None,
+                    pred_dim=args.pred_dim,
                 )
-                td_eps = chunk_long_trajectory_to_episodes(
-                    obs_long=obs_long,
+                td_eps = chunk_long_trajectory_with_metadata_cgm(
+                    metadata_long=metadata_long,
+                    cgm_long=cgm_long,
                     action_long=action_long,
-                    reward_long=reward_long,
-                    term_long=None,
+                    pred_long=pred_long,
                     chunk_transitions=args.chunk_transitions,
                     stride=args.stride,
                     device=torch.device("cpu"),
@@ -838,7 +909,10 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     print(f"Saved dataset: {args.output_pt}")
     print(f"Keys: {list(dataset.keys())}")
     print(
-        f"obs: {tuple(dataset['obs'].shape)} action: {tuple(dataset['action'].shape)} reward: {tuple(dataset['reward'].shape)}"
+        f"metadata: {tuple(dataset['metadata'].shape)} "
+        f"cgm: {tuple(dataset['cgm'].shape)} "
+        f"action: {tuple(dataset['action'].shape)} "
+        f"pred: {tuple(dataset['pred'].shape)}"
     )
     if not _HAS_TENSORDICT:
         print("NOTE: tensordict is not installed; saved a dict-of-tensors fallback. Training requires TensorDict.")

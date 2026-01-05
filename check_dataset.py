@@ -2,6 +2,12 @@
 """
 Check and validate the generated dataset for World Model training.
 
+The dataset should contain:
+- metadata: (N, T, METADATA_DIM) - metadata vectors
+- cgm: (N, T, CGM_DIM=1) - CGM values
+- action: (N, T, ACTION_DIM) - meal action vectors
+- pred: (N, T, PRED_DIM) - future CGM prediction targets
+
 Usage:
     python check_dataset.py --input encoded_data/dataset.pt
     python check_dataset.py --input encoded_data/dataset.pt --plot  # with visualization
@@ -40,21 +46,31 @@ def check_basic_info(dataset: Dict[str, torch.Tensor]) -> None:
         print(f"Batch size metadata: {dataset['_batch_size']}")
     
     print(f"\nShapes:")
-    for key in ['obs', 'action', 'reward']:
+    for key in ['metadata', 'cgm', 'action', 'pred']:
         if key in dataset:
             shape = tuple(dataset[key].shape)
             dtype = dataset[key].dtype
             print(f"  {key:8s}: {shape} ({dtype})")
     
-    if 'obs' in dataset:
-        N, T, state_dim = dataset['obs'].shape[:3] if len(dataset['obs'].shape) >= 3 else (0, 0, 0)
+    # Extract dimensions
+    if 'metadata' in dataset and 'cgm' in dataset:
+        N, T = dataset['metadata'].shape[:2]
+        metadata_dim = dataset['metadata'].shape[2] if len(dataset['metadata'].shape) >= 3 else 0
+        cgm_dim = dataset['cgm'].shape[2] if len(dataset['cgm'].shape) >= 3 else 0
+        
         print(f"\nInterpretation:")
         print(f"  N = {N:,} episodes")
         print(f"  T = {T} timesteps per episode (chunk_transitions + 1)")
-        print(f"  STATE_DIM = {state_dim} (future CGM window size)")
+        print(f"  METADATA_DIM = {metadata_dim}")
+        print(f"  CGM_DIM = {cgm_dim}")
+        
         if 'action' in dataset:
             action_dim = dataset['action'].shape[-1]
-            print(f"  ACTION_DIM = {action_dim} (meal nutrition vector)")
+            print(f"  ACTION_DIM = {action_dim} (VAE latent code for meals)")
+        
+        if 'pred' in dataset:
+            pred_dim = dataset['pred'].shape[-1] if len(dataset['pred'].shape) >= 3 else 1
+            print(f"  PRED_DIM = {pred_dim} (future CGM prediction horizon)")
 
 
 def check_data_quality(dataset: Dict[str, torch.Tensor]) -> None:
@@ -63,7 +79,7 @@ def check_data_quality(dataset: Dict[str, torch.Tensor]) -> None:
     print("DATA QUALITY CHECK")
     print("=" * 80)
     
-    for key in ['obs', 'action', 'reward']:
+    for key in ['metadata', 'cgm', 'action', 'pred']:
         if key not in dataset:
             continue
         
@@ -80,13 +96,13 @@ def check_data_quality(dataset: Dict[str, torch.Tensor]) -> None:
         inf_pct = 100.0 * inf_count / data.numel()
         print(f"  Inf values: {inf_count:,} ({inf_pct:.2f}%)")
         
-        # Valid data statistics (excluding NaN/Inf/-1 padding for obs)
-        if key == 'obs':
+        # Valid data statistics
+        # For cgm and pred, exclude padding values (-1.0)
+        if key in ['cgm', 'pred']:
             valid_mask = (data != -1.0) & torch.isfinite(data)
-            valid_data = data[valid_mask]
         else:
             valid_mask = torch.isfinite(data)
-            valid_data = data[valid_mask]
+        valid_data = data[valid_mask]
         
         if valid_data.numel() > 0:
             print(f"  Valid data range: [{valid_data.min().item():.3f}, {valid_data.max().item():.3f}]")
@@ -116,44 +132,84 @@ def check_data_quality(dataset: Dict[str, torch.Tensor]) -> None:
             print(f"  Percentiles (0/25/50/75/100): {[f'{v:.3f}' for v in values]}")
 
 
-def check_obs_padding(dataset: Dict[str, torch.Tensor]) -> None:
-    """Check observation padding (-1 values for future CGM window)."""
+def check_cgm_distribution(dataset: Dict[str, torch.Tensor]) -> None:
+    """Check CGM value distribution."""
     print("\n" + "=" * 80)
-    print("OBSERVATION PADDING CHECK (Future CGM Window)")
+    print("CGM DISTRIBUTION CHECK")
     print("=" * 80)
     
-    if 'obs' not in dataset:
-        print("No 'obs' key found.")
+    if 'cgm' not in dataset:
+        print("No 'cgm' key found.")
         return
     
-    obs = dataset['obs']
-    N, T, state_dim = obs.shape[:3] if len(obs.shape) >= 3 else (0, 0, 0)
+    cgm = dataset['cgm']
+    N, T = cgm.shape[:2]
     
-    # Count -1 (padding) values
-    padding_mask = (obs == -1.0)
-    total_padding = padding_mask.sum().item()
-    total_elements = obs.numel()
-    padding_pct = 100.0 * total_padding / total_elements
+    # Flatten CGM values (excluding padding)
+    cgm_flat = cgm.flatten()
+    valid_mask = (cgm_flat != -1.0) & torch.isfinite(cgm_flat)
+    valid_cgm = cgm_flat[valid_mask]
     
-    print(f"Total padding (-1) values: {total_padding:,} / {total_elements:,} ({padding_pct:.1f}%)")
+    if valid_cgm.numel() > 0:
+        print(f"Valid CGM values: {valid_cgm.numel():,} / {cgm_flat.numel():,}")
+        print(f"CGM range: [{valid_cgm.min().item():.2f}, {valid_cgm.max().item():.2f}] mmol/L")
+        print(f"CGM mean: {valid_cgm.mean().item():.2f} mmol/L")
+        print(f"CGM std: {valid_cgm.std().item():.2f} mmol/L")
+        print(f"CGM median: {valid_cgm.median().item():.2f} mmol/L")
+        
+        # Clinical ranges
+        normal = ((valid_cgm >= 3.9) & (valid_cgm <= 5.6)).sum().item()
+        prediabetic = ((valid_cgm > 5.6) & (valid_cgm <= 7.0)).sum().item()
+        diabetic = (valid_cgm > 7.0).sum().item()
+        hypoglycemic = (valid_cgm < 3.9).sum().item()
+        total_valid = valid_cgm.numel()
+        
+        print(f"\nClinical interpretation:")
+        print(f"  Normal (3.9-5.6): {normal:,} ({100.0*normal/total_valid:.1f}%)")
+        print(f"  Prediabetic (5.6-7.0): {prediabetic:,} ({100.0*prediabetic/total_valid:.1f}%)")
+        print(f"  Diabetic (>7.0): {diabetic:,} ({100.0*diabetic/total_valid:.1f}%)")
+        print(f"  Hypoglycemic (<3.9): {hypoglycemic:,} ({100.0*hypoglycemic/total_valid:.1f}%)")
+    else:
+        print("Warning: No valid CGM values found!")
+
+
+def check_metadata_distribution(dataset: Dict[str, torch.Tensor]) -> None:
+    """Check metadata distribution."""
+    print("\n" + "=" * 80)
+    print("METADATA DISTRIBUTION CHECK")
+    print("=" * 80)
     
-    # Check padding per timestep (later timesteps should have more padding)
-    padding_per_timestep = padding_mask.float().mean(dim=(0, 2))  # Average over episodes and state_dim
+    if 'metadata' not in dataset:
+        print("No 'metadata' key found.")
+        return
     
-    print(f"\nPadding distribution across timesteps:")
-    print(f"  First timestep (t=0): {padding_per_timestep[0].item()*100:.1f}% padding")
-    print(f"  Middle timestep (t={T//2}): {padding_per_timestep[T//2].item()*100:.1f}% padding")
-    print(f"  Last timestep (t={T-1}): {padding_per_timestep[-1].item()*100:.1f}% padding")
+    metadata = dataset['metadata']
+    N, T, metadata_dim = metadata.shape
     
-    # Average valid CGM points per observation
-    valid_per_obs = (obs != -1.0).sum(dim=2).float().mean().item()
-    print(f"\nAverage valid CGM points per observation: {valid_per_obs:.1f} / {state_dim}")
+    # Check if metadata is all zeros (placeholder)
+    metadata_flat = metadata.flatten()
+    non_zero = (metadata_flat != 0.0).sum().item()
+    zero_pct = 100.0 * (metadata_flat == 0.0).sum().item() / metadata_flat.numel()
+    
+    print(f"Metadata shape: {metadata.shape}")
+    print(f"Non-zero values: {non_zero:,} / {metadata_flat.numel():,} ({100.0-zero_pct:.2f}%)")
+    
+    if zero_pct > 99.9:
+        print("  Note: Metadata appears to be placeholder (all zeros).")
+        print("  This is expected if extract_metadata() is not yet implemented.")
+    else:
+        valid_mask = torch.isfinite(metadata_flat)
+        valid_metadata = metadata_flat[valid_mask]
+        if valid_metadata.numel() > 0:
+            print(f"  Valid metadata range: [{valid_metadata.min().item():.3f}, {valid_metadata.max().item():.3f}]")
+            print(f"  Valid metadata mean: {valid_metadata.mean().item():.3f}")
+            print(f"  Valid metadata std: {valid_metadata.std().item():.3f}")
 
 
 def check_action_distribution(dataset: Dict[str, torch.Tensor]) -> None:
-    """Check action distribution (meal events)."""
+    """Check action distribution (meal events encoded as VAE latent codes)."""
     print("\n" + "=" * 80)
-    print("ACTION DISTRIBUTION (Meal Events)")
+    print("ACTION DISTRIBUTION (Meal Events - VAE Latent Codes)")
     print("=" * 80)
     
     if 'action' not in dataset:
@@ -164,7 +220,8 @@ def check_action_distribution(dataset: Dict[str, torch.Tensor]) -> None:
     N, T, action_dim = action.shape
     
     # Find timesteps with non-zero actions (meals)
-    has_meal = (action.abs().sum(dim=2) > 0)  # (N, T)
+    # Note: action[:, 0] should be NaN (placeholder), so we check from index 1
+    has_meal = (action.abs().sum(dim=2) > 1e-6)  # (N, T)
     
     # Statistics
     total_meal_events = has_meal.sum().item()
@@ -185,63 +242,61 @@ def check_action_distribution(dataset: Dict[str, torch.Tensor]) -> None:
     # Check action magnitude distribution (for non-zero actions)
     meal_actions = action[has_meal]  # (num_meals, action_dim)
     if meal_actions.numel() > 0:
-        print(f"\nMeal action statistics (nutrition vectors):")
-        print(f"  Total nutrition sum (avg per meal): {meal_actions.sum(dim=1).mean().item():.1f}")
-        print(f"  Calories (dim 3, avg): {meal_actions[:, 3].mean().item():.1f}")
-        print(f"  Carbs (dim 5, avg): {meal_actions[:, 5].mean().item():.1f}")
-        print(f"  Protein (dim 6, avg): {meal_actions[:, 6].mean().item():.1f}")
+        print(f"\nMeal action statistics (VAE latent codes, {action_dim}-dim):")
+        print(f"  Mean magnitude (L2 norm): {torch.norm(meal_actions, dim=1).mean().item():.3f}")
+        print(f"  Mean value per dimension: {meal_actions.mean(dim=0).abs().mean().item():.3f}")
+        print(f"  Std per dimension: {meal_actions.std(dim=0).mean().item():.3f}")
+        print(f"  Min value: {meal_actions.min().item():.3f}")
+        print(f"  Max value: {meal_actions.max().item():.3f}")
 
 
-def check_reward_distribution(dataset: Dict[str, torch.Tensor]) -> None:
-    """Check reward distribution (blood glucose quality scores)."""
+def check_pred_distribution(dataset: Dict[str, torch.Tensor]) -> None:
+    """Check prediction target distribution (future CGM values)."""
     print("\n" + "=" * 80)
-    print("REWARD DISTRIBUTION (Blood Glucose Quality Score)")
+    print("PREDICTION TARGET DISTRIBUTION (Future CGM Values)")
     print("=" * 80)
     
-    if 'reward' not in dataset:
-        print("No 'reward' key found.")
+    if 'pred' not in dataset:
+        print("No 'pred' key found.")
         return
     
-    reward = dataset['reward']
+    pred = dataset['pred']
+    N, T, pred_dim = pred.shape
     
-    # Filter out NaN/Inf values for statistics
-    valid_mask = torch.isfinite(reward)
-    valid_reward = reward[valid_mask]
-    nan_count = (~valid_mask).sum().item()
-    total = reward.numel()
+    print(f"Prediction shape: {pred.shape}")
+    print(f"  PRED_DIM = {pred_dim} (predicting {pred_dim} future CGM values)")
     
-    if valid_reward.numel() > 0:
-        print(f"Reward range: [{valid_reward.min().item():.3f}, {valid_reward.max().item():.3f}]")
-        print(f"Reward mean: {valid_reward.mean().item():.3f}")
-        print(f"Reward std: {valid_reward.std().item():.3f}")
-        print(f"Reward median: {valid_reward.median().item():.3f}")
+    # Filter out NaN/Inf and padding values for statistics
+    valid_mask = (pred != -1.0) & torch.isfinite(pred)
+    valid_pred = pred[valid_mask]
+    nan_count = (~torch.isfinite(pred)).sum().item()
+    padding_count = ((pred == -1.0) & torch.isfinite(pred)).sum().item()
+    total = pred.numel()
+    
+    if valid_pred.numel() > 0:
+        print(f"\nValid predictions: {valid_pred.numel():,} / {total:,}")
+        print(f"  Padding (-1): {padding_count:,} ({100.0*padding_count/total:.2f}%)")
         if nan_count > 0:
-            print(f"Warning: {nan_count:,} NaN/Inf values found ({100.0*nan_count/total:.2f}%)")
+            print(f"  NaN/Inf: {nan_count:,} ({100.0*nan_count/total:.2f}%)")
+        
+        print(f"\nPrediction statistics (valid values only):")
+        print(f"  Range: [{valid_pred.min().item():.2f}, {valid_pred.max().item():.2f}] mmol/L")
+        print(f"  Mean: {valid_pred.mean().item():.2f} mmol/L")
+        print(f"  Std: {valid_pred.std().item():.2f} mmol/L")
+        print(f"  Median: {valid_pred.median().item():.2f} mmol/L")
+        
+        # Check each prediction horizon
+        print(f"\nPer-horizon statistics (cgm_{t+1}, cgm_{t+2}, ..., cgm_{t+pred_dim}):")
+        for i in range(pred_dim):
+            pred_i = pred[:, :, i]  # (N, T)
+            valid_i = pred_i[(pred_i != -1.0) & torch.isfinite(pred_i)]
+            if valid_i.numel() > 0:
+                print(f"  Horizon {i+1} (cgm_{{t+{i+1}}}): "
+                      f"mean={valid_i.mean().item():.2f}, "
+                      f"std={valid_i.std().item():.2f}, "
+                      f"range=[{valid_i.min().item():.2f}, {valid_i.max().item():.2f}]")
     else:
-        print("Warning: All reward values are NaN/Inf!")
-        return
-    
-    # Score interpretation (only count valid values)
-    print(f"\nReward distribution by quality (valid values only):")
-    excellent = ((reward >= 0.9) & valid_mask).sum().item()
-    good = ((reward >= 0.7) & (reward < 0.9) & valid_mask).sum().item()
-    fair = ((reward >= 0.5) & (reward < 0.7) & valid_mask).sum().item()
-    poor = ((reward >= 0.3) & (reward < 0.5) & valid_mask).sum().item()
-    bad = ((reward < 0.3) & valid_mask).sum().item()
-    valid_total = valid_reward.numel()
-    
-    print(f"  Excellent (≥0.9): {excellent:,} ({100.0*excellent/valid_total:.1f}% of valid)")
-    print(f"  Good (0.7-0.9): {good:,} ({100.0*good/valid_total:.1f}% of valid)")
-    print(f"  Fair (0.5-0.7): {fair:,} ({100.0*fair/valid_total:.1f}% of valid)")
-    print(f"  Poor (0.3-0.5): {poor:,} ({100.0*poor/valid_total:.1f}% of valid)")
-    print(f"  Bad (<0.3): {bad:,} ({100.0*bad/valid_total:.1f}% of valid)")
-    if nan_count > 0:
-        print(f"  Invalid (NaN/Inf): {nan_count:,} ({100.0*nan_count/total:.1f}% of total)")
-    
-    print(f"\nInterpretation:")
-    print(f"  Reward = 1.0: glucose = 5.0 mmol/L (optimal)")
-    print(f"  Reward > 0.7: glucose ∈ [4.3, 6.1] mmol/L (healthy range)")
-    print(f"  Reward = 0.0: glucose < 3.9 or > 7.8 mmol/L (unhealthy)")
+        print("Warning: No valid prediction values found!")
 
 
 def plot_visualizations(dataset: Dict[str, torch.Tensor]) -> None:
@@ -258,23 +313,28 @@ def plot_visualizations(dataset: Dict[str, torch.Tensor]) -> None:
     
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
     
-    # Plot 1: Reward distribution histogram
-    if 'reward' in dataset:
+    # Plot 1: CGM distribution histogram
+    if 'cgm' in dataset:
         ax = axes[0, 0]
-        reward = dataset['reward'].flatten().numpy()
-        ax.hist(reward, bins=50, edgecolor='black', alpha=0.7)
-        ax.axvline(0.5, color='red', linestyle='--', label='threshold')
-        ax.set_xlabel('Reward (Blood Glucose Quality Score)')
-        ax.set_ylabel('Frequency')
-        ax.set_title('Reward Distribution')
-        ax.legend()
-        ax.grid(True, alpha=0.3)
+        cgm = dataset['cgm']
+        cgm_flat = cgm.flatten().numpy()
+        valid_cgm = cgm_flat[(cgm_flat != -1.0) & np.isfinite(cgm_flat)]
+        if len(valid_cgm) > 0:
+            ax.hist(valid_cgm, bins=50, edgecolor='black', alpha=0.7)
+            ax.axvline(5.0, color='green', linestyle='--', label='optimal (5.0)')
+            ax.axvline(3.9, color='orange', linestyle='--', label='hypoglycemic')
+            ax.axvline(7.8, color='red', linestyle='--', label='hyperglycemic')
+            ax.set_xlabel('CGM (mmol/L)')
+            ax.set_ylabel('Frequency')
+            ax.set_title('CGM Distribution')
+            ax.legend()
+            ax.grid(True, alpha=0.3)
     
     # Plot 2: Meal density across timesteps
     if 'action' in dataset:
         ax = axes[0, 1]
         action = dataset['action']
-        has_meal = (action.abs().sum(dim=2) > 0).float()  # (N, T)
+        has_meal = (action.abs().sum(dim=2) > 1e-6).float()  # (N, T)
         meal_rate = has_meal.mean(dim=0).numpy()  # (T,)
         ax.plot(meal_rate)
         ax.set_xlabel('Timestep in Episode')
@@ -282,39 +342,43 @@ def plot_visualizations(dataset: Dict[str, torch.Tensor]) -> None:
         ax.set_title('Meal Event Distribution Across Timesteps')
         ax.grid(True, alpha=0.3)
     
-    # Plot 3: Observation padding per timestep
-    if 'obs' in dataset:
+    # Plot 3: Prediction padding per timestep
+    if 'pred' in dataset:
         ax = axes[1, 0]
-        obs = dataset['obs']
-        padding_mask = (obs == -1.0)
+        pred = dataset['pred']
+        padding_mask = (pred == -1.0)
         padding_rate = padding_mask.float().mean(dim=(0, 2)).numpy()  # (T,)
         ax.plot(padding_rate * 100)
         ax.set_xlabel('Timestep in Episode')
         ax.set_ylabel('Padding Rate (%)')
-        ax.set_title('CGM Padding (Future Window Availability)')
+        ax.set_title('Prediction Padding (Future CGM Availability)')
         ax.grid(True, alpha=0.3)
     
-    # Plot 4: Reward vs meal presence
-    if 'action' in dataset and 'reward' in dataset:
+    # Plot 4: CGM vs meal presence
+    if 'action' in dataset and 'cgm' in dataset:
         ax = axes[1, 1]
         action = dataset['action']
-        reward = dataset['reward']
-        has_meal = (action.abs().sum(dim=2) > 0)  # (N, T)
+        cgm = dataset['cgm']
+        has_meal = (action.abs().sum(dim=2) > 1e-6)  # (N, T)
         
-        meal_rewards = reward[has_meal].flatten().numpy()
-        no_meal_rewards = reward[~has_meal].flatten().numpy()
+        meal_cgm = cgm[has_meal].flatten().numpy()
+        no_meal_cgm = cgm[~has_meal].flatten().numpy()
+        
+        # Filter out padding
+        meal_cgm = meal_cgm[(meal_cgm != -1.0) & np.isfinite(meal_cgm)]
+        no_meal_cgm = no_meal_cgm[(no_meal_cgm != -1.0) & np.isfinite(no_meal_cgm)]
         
         # Sample to avoid too many points
         max_points = 5000
-        if len(meal_rewards) > max_points:
-            meal_rewards = np.random.choice(meal_rewards, max_points, replace=False)
-        if len(no_meal_rewards) > max_points:
-            no_meal_rewards = np.random.choice(no_meal_rewards, max_points, replace=False)
+        if len(meal_cgm) > max_points:
+            meal_cgm = np.random.choice(meal_cgm, max_points, replace=False)
+        if len(no_meal_cgm) > max_points:
+            no_meal_cgm = np.random.choice(no_meal_cgm, max_points, replace=False)
         
-        ax.hist([no_meal_rewards, meal_rewards], bins=30, label=['No Meal', 'With Meal'], alpha=0.7)
-        ax.set_xlabel('Reward')
+        ax.hist([no_meal_cgm, meal_cgm], bins=30, label=['No Meal', 'With Meal'], alpha=0.7)
+        ax.set_xlabel('CGM (mmol/L)')
         ax.set_ylabel('Frequency')
-        ax.set_title('Reward Distribution: Meal vs No Meal Timesteps')
+        ax.set_title('CGM Distribution: Meal vs No Meal Timesteps')
         ax.legend()
         ax.grid(True, alpha=0.3)
     
@@ -341,9 +405,10 @@ def main():
     # Run all checks
     check_basic_info(dataset)
     check_data_quality(dataset)
-    check_obs_padding(dataset)
+    check_metadata_distribution(dataset)
+    check_cgm_distribution(dataset)
     check_action_distribution(dataset)
-    check_reward_distribution(dataset)
+    check_pred_distribution(dataset)
     
     if args.plot:
         plot_visualizations(dataset)
