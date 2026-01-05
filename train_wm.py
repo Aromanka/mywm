@@ -68,7 +68,7 @@ def create_world_model(
     }
     
     # Default reward config (scalar output, no bins)
-    reward_cfg = {
+    predict_cfg = {
         "last_layer": "linear",
         "last_layer_kwargs": {},
     }
@@ -81,7 +81,7 @@ def create_world_model(
         encoder_units=encoder_units,
         encoder=encoder_cfg,
         dynamics=dynamics_cfg,
-        reward=reward_cfg,
+        reward=predict_cfg,
         num_bins=None,  # Scalar reward
         vmin=None,
         vmax=None,
@@ -92,20 +92,29 @@ def create_world_model(
     return wm
 
 
-def compute_wm_loss(wm: WorldModel, obs: torch.Tensor, act: torch.Tensor, rew: torch.Tensor, gamma: float = 0.99):
+def compute_wm_loss(
+    wm: WorldModel,
+    metadata: torch.Tensor,
+    cgm: torch.Tensor,
+    act: torch.Tensor,
+    pred: torch.Tensor,
+    gamma: float = 0.99,
+):
     """
     Compute world model loss (dynamics + reward prediction).
     
     Args:
         wm: WorldModel instance
-        obs: (horizon+1, batch_size, obs_dim) - observations
+        metadata: (horizon+1, batch_size, metadata_dim) - metadata
+        cgm: (horizon+1, batch_size, cgm_dim) - cgm
         act: (horizon, batch_size, act_dim) - actions
-        rew: (horizon, batch_size) - rewards
+        pred: (horizon, batch_size) - predicted cgm
         gamma: discount factor
     
     Returns:
         total_loss, dynamics_loss, reward_loss
     """
+    obs = torch.cat([metadata, cgm], dim=-1)
     horizon_full, batch_size, _ = obs.shape
     assert horizon_full >= 2, "Need at least horizon+1 observations"
     horizon = horizon_full - 1  # Actual horizon for transitions
@@ -117,10 +126,10 @@ def compute_wm_loss(wm: WorldModel, obs: torch.Tensor, act: torch.Tensor, rew: t
     
     # Compute targets: encode next observations
     with torch.no_grad():
-        next_z = wm.encode(obs[1:], task=None)
+        next_z = wm.encode(metadata[1:], cgm[1:], task=None)
     
     # Latent rollout
-    z = wm.encode(obs[0], task=None)
+    z = wm.encode(metadata[0], cgm[0], task=None)
     dynamics_loss = 0.0
     
     for t in range(horizon):
@@ -130,26 +139,26 @@ def compute_wm_loss(wm: WorldModel, obs: torch.Tensor, act: torch.Tensor, rew: t
     
     # Reward prediction: need to reconstruct zs for reward computation
     zs = torch.empty(horizon + 1, batch_size, next_z.shape[-1], device=obs.device)
-    zs[0] = wm.encode(obs[0], task=None)
+    zs[0] = wm.encode(metadata[0], cgm[0], task=None)
     for t in range(horizon):
         zs[t + 1] = wm.next(zs[t], act[t], task=None)
     
-    rew_hat = wm.reward(zs[:-1], act, task=None)
+    pred_hat = wm.predict(zs[:-1], act, task=None)
     # Convert to scalar if using bins
     if wm.num_bins is not None and wm.num_bins > 1:
-        rew_hat = wm.almost_two_hot_inv(rew_hat)
+        pred_hat = wm.almost_two_hot_inv(pred_hat)
     
     # Ensure reward shapes match: both should be (horizon, batch_size)
     # Remove all size-1 dimensions, then reshape to expected shape
-    rew_hat = rew_hat.squeeze().view(horizon, batch_size)
-    rew = rew.squeeze().view(horizon, batch_size)
+    pred_hat = pred_hat.squeeze().view(horizon, batch_size)
+    pred = pred.squeeze().view(horizon, batch_size)
     
-    reward_loss = ((rew_hat - rew) ** 2 * discount.squeeze(-1)).mean()
+    predict_loss = ((pred_hat - pred) ** 2 * discount.squeeze(-1)).mean()
     
-    total_loss = dynamics_loss + reward_loss
+    total_loss = dynamics_loss + predict_loss
     total_loss /= horizon
     
-    return total_loss, dynamics_loss / horizon, reward_loss.item() / horizon
+    return total_loss, dynamics_loss / horizon, predict_loss.item() / horizon
 
 
 def train_world_model(
@@ -172,19 +181,22 @@ def train_world_model(
     
     # Load dataset
     dataset = load_dataset(dataset_path)
-    obs = dataset["obs"]  # (N, T, obs_dim)
+    metadata = dataset["metadata"]  # (N, T, metadata_dim)
+    cgm = dataset["cgm"]  # (N, T, cgm_dim)
     action = dataset["action"]  # (N, T, act_dim)
-    reward = dataset["reward"]  # (N, T)
+    pred = dataset["pred"]  # (N, T)
     
     # Infer dimensions
-    N, T, obs_dim = obs.shape
+    N, T, metadata_dim = metadata.shape
+    N, T, cgm_dim = cgm.shape
     _, _, act_dim = action.shape
     print(f"Dataset: {N} episodes, {T} timesteps per episode")
-    print(f"obs_dim={obs_dim}, act_dim={act_dim}")
+    print(f"metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, act_dim={act_dim}")
     
     # Create world model
     wm = create_world_model(
-        obs_dim=obs_dim,
+        metadata_dim=metadata_dim,
+        cgm_dim=cgm_dim,
         action_dim=act_dim,
         latent_dim=512,
         units=[512, 512, 512],
@@ -207,9 +219,10 @@ def train_world_model(
     for i in range(N):
         td = TensorDict(
             {
-                "obs": obs[i],
+                "metadata": metadata[i],
+                "cgm": cgm[i],
                 "action": action[i],
-                "reward": reward[i].unsqueeze(-1),
+                "pred": pred[i].unsqueeze(-1),
             },
             batch_size=[T],
         )
@@ -222,14 +235,15 @@ def train_world_model(
         [
             {"params": wm._encoder.parameters()},
             {"params": wm._dynamics.parameters()},
-            {"params": wm._reward.parameters()},
+            {"params": wm._predict.parameters()},
         ],
         lr=lr,
     )
     
     # Optional: observation normalization
-    obs_rms = RunningMeanStd(shape=(obs_dim,), device=device)
-    obs_rms.update(obs.reshape(-1, obs_dim))
+    obs = torch.cat([metadata, cgm], dim=-1)
+    obs_rms = RunningMeanStd(shape=(obs.shape[-1],), device=device)
+    obs_rms.update(obs.reshape(-1, obs.shape[-1]))
     
     # Training loop
     print(f"\nStarting training for {pretrain_steps} steps...")
@@ -237,14 +251,15 @@ def train_world_model(
     
     for step in range(pretrain_steps):
         # Sample batch
-        obs_batch, act_batch, rew_batch = buffer.sample()
+        metadata_batch, cgm_batch, act_batch, pred_batch = buffer.sample()
         
         # Normalize observations
-        obs_batch = obs_rms.normalize(obs_batch)
+        metadata_batch = obs_rms.normalize(metadata_batch)
+        cgm_batch = obs_rms.normalize(cgm_batch)
         
         # Forward pass
         optimizer.zero_grad()
-        loss, dyn_loss, rew_loss = compute_wm_loss(wm, obs_batch, act_batch, rew_batch)
+        loss, dyn_loss, pred_loss = compute_wm_loss(wm, metadata_batch, cgm_batch, act_batch, pred_batch)
         
         # Backward pass
         loss.backward()
@@ -257,7 +272,7 @@ def train_world_model(
                 f"Step {step+1:5d}/{pretrain_steps} | "
                 f"Loss: {loss.item():.4f} | "
                 f"Dyn: {dyn_loss:.4f} | "
-                f"Rew: {rew_loss:.4f} | "
+                f"Pred: {pred_loss:.4f} | "
                 f"Grad: {grad_norm_val:.2f}"
             )
         
