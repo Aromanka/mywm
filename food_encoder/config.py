@@ -6,9 +6,9 @@ BASE_MODEL_PATH = r"/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/food_age
 # 微调模型checkpoint路径
 CHECKPOINT_PATH = r"/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/food_agent/script_2/model/Finetuned/v32-20251202-201240/checkpoint-4760"
 # saved sft path
-SAVED_SFT_PATH = r"./models/sft_model"
+SAVED_SFT_PATH = r"/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/encoders/action_encoder/models/sft_model"
 # data path
-COLLATE_DATA_PATH = r"./data/all_food_items.jsonl"
+COLLATE_DATA_PATH = r"./collated_data/all_food_items_resized.jsonl"
 
 # =================实验参数=================
 # 营养成分字段
