@@ -306,7 +306,7 @@ def action_vector_from_meal(
     image_paths: List[str] = []
     for item in food_items or []:
         # Try multiple possible field names for image paths
-        img_path = item.get("img_path") or item.get("image_path") or item.get("img_paths")
+        img_path = item.get("img_names")
         if isinstance(img_path, str):
             if os.path.exists(img_path):
                 image_paths.append(img_path)
@@ -314,18 +314,18 @@ def action_vector_from_meal(
             for path in img_path:
                 if isinstance(path, str) and os.path.exists(path):
                     image_paths.append(path)
-        print(f"Image Path: {image_paths}, img_path: {img_path}")
-        print("food_items")
-        print(food_items)
-        print("item")
-        print(item)
+        # print(f"Image Path: {image_paths}, img_path: {img_path}")
+        # print("food_items")
+        # print(food_items)
+        # print("item")
+        # print(item)
     
     if not image_paths:
         # No images available, return zero vector
         # print(f"No images available: {img_path}")
         return torch.zeros(ACTION_DIM, dtype=torch.float32), []
 
-    print(f"Images Available: {image_paths}")
+    # print(f"Images Available: {image_paths}")
     
     # Resize images to 512x512
     resized_paths: List[str] = []
