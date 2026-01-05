@@ -65,13 +65,13 @@ _HAS_TENSORDICT = True
 from prepare_long_trajectories import chunk_long_trajectory_to_episodes
 
 # Import food encoder modules
-# Add food_encoder directory to path
-food_encoder_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'food_encoder')
-if food_encoder_dir not in sys.path:
-    sys.path.insert(0, food_encoder_dir)
+# Add project root directory to path to import food_encoder module
+# build_fwm_dataset.py is in ge_data/, so we need to go up one level to project root
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
 
-from encode import ImageEncoder  # type: ignore
-from config import SAVED_SFT_PATH, VAE_CHECKPOINT_PATH, VAE_CONFIG_PATH  # type: ignore
+from food_encoder import ImageEncoder, SAVED_SFT_PATH, VAE_CHECKPOINT_PATH, VAE_CONFIG_PATH  # type: ignore
 
 
 ISO_TS = "%Y-%m-%dT%H:%M:%S"
