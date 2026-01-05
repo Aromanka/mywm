@@ -298,6 +298,7 @@ def action_vector_from_meal(
     """
     if image_encoder is None:
         # Return zero vector if encoder not available
+        print("No image encoder available, returning zero vector")
         return torch.zeros(ACTION_DIM, dtype=torch.float32), []
     
     # Collect all image paths from food_items
@@ -315,6 +316,7 @@ def action_vector_from_meal(
     
     if not image_paths:
         # No images available, return zero vector
+        print("No images available, returning zero vector")
         return torch.zeros(ACTION_DIM, dtype=torch.float32), []
     
     # Resize images to 512x512
@@ -337,6 +339,7 @@ def action_vector_from_meal(
     
     if not resized_paths:
         # All images failed to resize, return zero vector
+        print("All images failed to resize, returning zero vector")
         return torch.zeros(ACTION_DIM, dtype=torch.float32), image_paths
     
     # Encode images using VAE
@@ -377,6 +380,7 @@ def action_vector_from_meal(
             encoding_stats['total_latent_mean'] = encoding_stats.get('total_latent_mean', 0.0) + latent_mean
             encoding_stats['avg_latent_mean'] = encoding_stats['total_latent_mean'] / encoding_stats['count']
         
+        print(f"Encoding successful, returning action vector: {action_vec.shape}")
         return action_vec, image_paths
     except Exception as e:
         print(f"[WARN] Failed to encode images: {e}")
