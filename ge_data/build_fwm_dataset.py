@@ -314,10 +314,11 @@ def action_vector_from_meal(
             for path in img_path:
                 if isinstance(path, str) and os.path.exists(path):
                     image_paths.append(path)
+        print(f"Image Path: {img_path}, img_path: {img_path}")
     
     if not image_paths:
         # No images available, return zero vector
-        # print("No images available, returning zero vector")
+        # print(f"No images available: {img_path}")
         return torch.zeros(ACTION_DIM, dtype=torch.float32), []
 
     print(f"Images Available: {image_paths}")
