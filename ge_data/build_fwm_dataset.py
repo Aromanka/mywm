@@ -388,7 +388,7 @@ def action_vector_from_meal(
             encoding_stats['total_latent_mean'] = encoding_stats.get('total_latent_mean', 0.0) + latent_mean
             encoding_stats['avg_latent_mean'] = encoding_stats['total_latent_mean'] / encoding_stats['count']
         
-        print(f"Encoding successful, returning action vector: {action_vec.shape}")
+        # print(f"Encoding successful, returning action vector: {action_vec.shape}")
         return action_vec, image_paths
     except Exception as e:
         print(f"[WARN] Failed to encode images: {e}")
