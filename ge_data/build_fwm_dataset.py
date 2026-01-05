@@ -773,6 +773,10 @@ def _concat_episode_batches(batches: List[Any]) -> Any:
 
 
 def main(argv: Optional[Tuple[str, ...]] = None) -> None:
+    # Declare global variables at the start of the function
+    global METADATA_DIM, CGM_DIM, ACTION_DIM, PRED_DIM
+    global METADATA_PAD_VALUE, CGM_PAD_VALUE, ACTION_PAD_VALUE, PRED_PAD_VALUE
+    
     # Debug: Output current directory and path information
     print("=" * 80)
     print("DEBUG: Path Information")
@@ -789,6 +793,9 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     print(f"sys.path (first 5 entries): {sys.path[:5]}")
     print("=" * 80)
     print()
+    
+    # Store current PRED_DIM value for help text (before it might be modified)
+    current_pred_dim = PRED_DIM
     
     p = argparse.ArgumentParser()
     p.add_argument("--input-jsonl", required=True)
@@ -811,12 +818,10 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     p.add_argument("--temp-dir", type=str, default=None,
                    help="Temporary directory for resized images. Default: system temp.")
     p.add_argument("--pred-dim", type=int, default=None,
-                   help=f"Dimension of prediction target (number of future CGM values). Default: from config ({PRED_DIM})")
+                   help=f"Dimension of prediction target (number of future CGM values). Default: from config ({current_pred_dim})")
     args = p.parse_args(list(argv) if argv is not None else None)
     
     # Reload config if custom config path is provided
-    global METADATA_DIM, CGM_DIM, ACTION_DIM, PRED_DIM
-    global METADATA_PAD_VALUE, CGM_PAD_VALUE, ACTION_PAD_VALUE, PRED_PAD_VALUE
     if args.config is not None:
         _config = load_config_from_yaml(args.config)
         METADATA_DIM = _config['METADATA_DIM']
