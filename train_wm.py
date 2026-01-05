@@ -112,7 +112,7 @@ def compute_wm_loss(
         metadata: (horizon+1, batch_size, metadata_dim) - metadata
         cgm: (horizon+1, batch_size, cgm_dim) - cgm
         act: (horizon, batch_size, act_dim) - actions
-        pred: (horizon, batch_size) - predicted cgm
+        pred: (horizon, batch_size, pred_dim) - predicted cgm values
         gamma: discount factor
     
     Returns:
@@ -152,12 +152,17 @@ def compute_wm_loss(
     if wm.num_bins is not None and wm.num_bins > 1:
         pred_hat = wm.almost_two_hot_inv(pred_hat)
     
-    # Ensure reward shapes match: both should be (horizon, batch_size)
-    # Remove all size-1 dimensions, then reshape to expected shape
-    pred_hat = pred_hat.squeeze().view(horizon, batch_size)
-    pred = pred.squeeze().view(horizon, batch_size)
+    # Ensure pred_dim matches between pred and pred_hat
+    pred_dim = pred.shape[-1]
+    pred_hat_dim = pred_hat.shape[-1]
+    if pred_dim != pred_hat_dim:
+        # Take the minimum dimension and truncate both
+        min_dim = min(pred_dim, pred_hat_dim)
+        pred = pred[..., :min_dim]
+        pred_hat = pred_hat[..., :min_dim]
     
-    predict_loss = ((pred_hat - pred) ** 2 * discount.squeeze(-1)).mean()
+
+    predict_loss = ((pred_hat - pred) ** 2 * discount).mean()
     
     total_loss = dynamics_loss + predict_loss
     total_loss /= horizon
@@ -188,21 +193,23 @@ def train_world_model(
     metadata = dataset["metadata"]  # (N, T, metadata_dim)
     cgm = dataset["cgm"]  # (N, T, cgm_dim)
     action = dataset["action"]  # (N, T, act_dim)
-    pred = dataset["pred"]  # (N, T)
+    pred = dataset["pred"]  # (N, T, pred_dim)
     
     # Infer dimensions
     N, T, metadata_dim = metadata.shape
     N, T, cgm_dim = cgm.shape
     _, _, act_dim = action.shape
+    # pred is always 3D: (N, T, pred_dim)
+    pred_dim = pred.shape[-1]
     print(f"Dataset: {N} episodes, {T} timesteps per episode")
-    print(f"metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, act_dim={act_dim}")
+    print(f"metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, act_dim={act_dim}, pred_dim={pred_dim}")
     
     # Create world model
     wm = create_world_model(
         metadata_dim=metadata_dim,
         cgm_dim=cgm_dim,
         action_dim=act_dim,
-        predict_dim=1,
+        predict_dim=pred_dim,
         latent_dim=512,
         units=[512, 512, 512],
         encoder_units=[512, 512],
@@ -222,12 +229,13 @@ def train_world_model(
     from tensordict import TensorDict
     
     for i in range(N):
+        # pred[i] is (T, pred_dim), always 2D
         td = TensorDict(
             {
                 "metadata": metadata[i],
                 "cgm": cgm[i],
                 "action": action[i],
-                "pred": pred[i].unsqueeze(-1),
+                "pred": pred[i],  # (T, pred_dim)
             },
             batch_size=[T],
         )
