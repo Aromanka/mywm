@@ -11,6 +11,7 @@ encoded_data/
 pwm/config/
 pwm/utils/__pycache__/
 collated_data/*
+collated_data
 __pycache__/
 **/__pycache__/
 **/__pycache__/*
