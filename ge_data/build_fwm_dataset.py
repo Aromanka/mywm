@@ -51,6 +51,7 @@ import math
 import os
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -59,6 +60,12 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import torch
 from tensordict import TensorDict  # type: ignore
 from PIL import Image
+try:
+    from tqdm import tqdm
+except ImportError:
+    # Fallback if tqdm is not available
+    def tqdm(iterable, *args, **kwargs):
+        return iterable
 
 _HAS_TENSORDICT = True
 
@@ -270,6 +277,7 @@ def action_vector_from_meal(
     food_items: List[Dict[str, Any]],
     image_encoder: Optional[ImageEncoder] = None,
     temp_dir: Optional[str] = None,
+    encoding_stats: Optional[Dict[str, Any]] = None,
 ) -> Tuple[torch.Tensor, List[str]]:
     """
     Extract action vector from ONE MEAL (e.g., "B", "L", or "D") using VAE encoding.
@@ -333,6 +341,7 @@ def action_vector_from_meal(
     
     # Encode images using VAE
     try:
+        encode_start_time = time.time()
         with torch.no_grad():
             latent_code = image_encoder.encode_images(resized_paths, return_mu_logvar=False)
             # latent_code shape: [batch_size, latent_dim]
@@ -355,8 +364,20 @@ def action_vector_from_meal(
             
             # Replace NaN/Inf with padding value
             action_vec = torch.nan_to_num(action_vec, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
+        
+        # Update encoding statistics
+        encode_time = time.time() - encode_start_time
+        if encoding_stats is not None:
+            encoding_stats['count'] = encoding_stats.get('count', 0) + 1
+            encoding_stats['total_time'] = encoding_stats.get('total_time', 0.0) + encode_time
+            encoding_stats['avg_time'] = encoding_stats['total_time'] / encoding_stats['count']
             
-            return action_vec, image_paths
+            # Calculate mean value of latent vector (average across all dimensions)
+            latent_mean = action_vec.mean().item()
+            encoding_stats['total_latent_mean'] = encoding_stats.get('total_latent_mean', 0.0) + latent_mean
+            encoding_stats['avg_latent_mean'] = encoding_stats['total_latent_mean'] / encoding_stats['count']
+        
+        return action_vec, image_paths
     except Exception as e:
         print(f"[WARN] Failed to encode images: {e}")
         return torch.zeros(ACTION_DIM, dtype=torch.float32), image_paths
@@ -366,6 +387,7 @@ def extract_food_events(
     food_data: Dict[str, Any],
     image_encoder: Optional[ImageEncoder] = None,
     temp_dir: Optional[str] = None,
+    encoding_stats: Optional[Dict[str, Any]] = None,
 ) -> List[MealEvent]:
     """
     Extract meal events from food_data.
@@ -419,7 +441,7 @@ def extract_food_events(
             if not isinstance(food_items, list) or len(food_items) == 0:
                 continue
             # Convert this meal to an action vector using VAE encoding
-            vec, image_paths = action_vector_from_meal(food_items, image_encoder, temp_dir)
+            vec, image_paths = action_vector_from_meal(food_items, image_encoder, temp_dir, encoding_stats)
             events.append(MealEvent(ts=dt, vec=vec, image_paths=image_paths))
 
     events.sort(key=lambda e: e.ts)
@@ -438,6 +460,7 @@ def build_long_trajectory_from_record(
     future_window_minutes: int = 180,
     image_encoder: Optional[ImageEncoder] = None,
     temp_dir: Optional[str] = None,
+    encoding_stats: Optional[Dict[str, Any]] = None,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Build (obs_long, action_long, reward_long) from one JSONL line.
@@ -492,7 +515,7 @@ def build_long_trajectory_from_record(
         state_dim = max(1, int(future_window_minutes / 5.0) + 2)
     
     # Food events -> actions aligned to CGM intervals
-    events = extract_food_events(food_data, image_encoder=image_encoder, temp_dir=temp_dir)
+    events = extract_food_events(food_data, image_encoder=image_encoder, temp_dir=temp_dir, encoding_stats=encoding_stats)
     act_dim = _infer_act_dim(events)
 
     # Build obs vectors per CGM timestamp
@@ -692,8 +715,32 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     episodes: List[TensorDict] = []
     bad = 0
     total = 0
+    
+    # Statistics for encoding progress tracking
+    encoding_stats: Dict[str, Any] = {
+        'count': 0, 
+        'total_time': 0.0, 
+        'avg_time': 0.0,
+        'total_latent_mean': 0.0,
+        'avg_latent_mean': 0.0
+    }
+    
+    # Count total lines first for progress bar
+    total_lines = 0
+    if args.max_lines is None:
+        with open(args.input_jsonl, "r", encoding="utf-8") as f:
+            total_lines = sum(1 for line in f if line.strip())
+    else:
+        total_lines = args.max_lines
 
     with open(args.input_jsonl, "r", encoding="utf-8") as f:
+        # Create progress bar
+        pbar = tqdm(
+            total=total_lines,
+            desc="Processing records",
+            unit="record"
+        )
+        
         for line_idx, line in enumerate(f):
             if args.max_lines is not None and line_idx >= args.max_lines:
                 break
@@ -701,6 +748,7 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
             if not line:
                 continue
             total += 1
+            pbar.update(1)  # Update progress bar for each processed record
             try:
                 rec = json.loads(line)
                 obs_long, action_long, reward_long = build_long_trajectory_from_record(
@@ -708,6 +756,7 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                     future_window_minutes=args.future_window_minutes,
                     image_encoder=image_encoder,
                     temp_dir=temp_dir,
+                    encoding_stats=encoding_stats if image_encoder is not None else None,
                 )
                 td_eps = chunk_long_trajectory_to_episodes(
                     obs_long=obs_long,
@@ -719,9 +768,22 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                     device=torch.device("cpu"),
                 )
                 episodes.append(td_eps)
+                
+                # Update progress bar description with encoding stats
+                if image_encoder is not None and encoding_stats['count'] > 0:
+                    avg_latent_mean = encoding_stats['avg_latent_mean']
+                    pbar.set_description(
+                        f"Processing records | Encoding: {encoding_stats['count']} meals, "
+                        f"avg: {avg_latent_mean:.4f}"
+                    )
+                else:
+                    pbar.set_description(f"Processing records | {total} records processed")
+                    
             except Exception as e:
                 bad += 1
                 print(f"[WARN] skip line {line_idx}: {e}")
+        
+        pbar.close()
 
     if bad:
         print(f"Skipped {bad}/{total} lines due to parse/validation errors.")
