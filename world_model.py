@@ -53,6 +53,7 @@ class WorldModel(nn.Module):
         cgm_dim,
         action_dim,
         latent_dim,
+        predict_dim,
         units,
         encoder_units,
         encoder,
@@ -93,7 +94,7 @@ class WorldModel(nn.Module):
         self._predict = mlp(
             latent_dim + action_dim + task_dim,
             units,
-            cgm_dim,
+            predict_dim,
             last_layer=predict["last_layer"],
             last_layer_kwargs=predict["last_layer_kwargs"],
         )
