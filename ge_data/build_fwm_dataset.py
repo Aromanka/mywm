@@ -56,6 +56,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
+try:
+    import yaml
+except ImportError:
+    raise ImportError("PyYAML is required. Install it with: pip install PyYAML")
+
 import torch
 from tensordict import TensorDict  # type: ignore
 from PIL import Image
@@ -71,27 +76,38 @@ _HAS_TENSORDICT = True
 # Import food encoder modules
 # Add project root directory to path to import food_encoder module
 # build_fwm_dataset.py is in ge_data/, so we need to go up one level to project root
-project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if project_root not in sys.path:
-    sys.path.insert(0, project_root)
-
+project_root = "/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/mywm"
 from food_encoder import ImageEncoder, SAVED_SFT_PATH, VAE_CHECKPOINT_PATH, VAE_CONFIG_PATH  # type: ignore
 
-# Import config from same directory
-# Add current directory to path to enable importing config module
-# ge_data_dir = os.path.dirname(os.path.abspath(__file__))
-# if ge_data_dir not in sys.path:
-#     sys.path.insert(0, ge_data_dir)
-from config import (  # type: ignore
-    METADATA_DIM,
-    CGM_DIM,
-    ACTION_DIM,
-    PRED_DIM,
-    METADATA_PAD_VALUE,
-    CGM_PAD_VALUE,
-    ACTION_PAD_VALUE,
-    PRED_PAD_VALUE,
-)
+
+def load_config_from_yaml(config_path: Optional[str] = None) -> Dict[str, Any]:
+    with open(config_path, 'r', encoding='utf-8') as f:
+        config = yaml.safe_load(f)
+
+    required_keys = [
+        'METADATA_DIM', 'CGM_DIM', 'ACTION_DIM', 'PRED_DIM',
+        'METADATA_PAD_VALUE', 'CGM_PAD_VALUE', 'ACTION_PAD_VALUE', 'PRED_PAD_VALUE'
+    ]
+    missing_keys = [key for key in required_keys if key not in config]
+    if missing_keys:
+        raise ValueError(f"Missing required config keys: {missing_keys}")
+    return config
+
+
+# Load configuration from YAML file
+# Default config path is in project root
+_default_config_path = os.path.join(project_root, 'config.yaml')
+_config = load_config_from_yaml(_default_config_path)
+
+# Extract configuration values (default values, can be overridden in main() if --config is provided)
+METADATA_DIM = _config['METADATA_DIM']
+CGM_DIM = _config['CGM_DIM']
+ACTION_DIM = _config['ACTION_DIM']
+PRED_DIM = _config['PRED_DIM']
+METADATA_PAD_VALUE = _config['METADATA_PAD_VALUE']
+CGM_PAD_VALUE = _config['CGM_PAD_VALUE']
+ACTION_PAD_VALUE = _config['ACTION_PAD_VALUE']
+PRED_PAD_VALUE = _config['PRED_PAD_VALUE']
 
 
 ISO_TS = "%Y-%m-%dT%H:%M:%S"
@@ -782,6 +798,8 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     p.add_argument("--future-window-minutes", type=int, default=180, 
                    help="Time window (minutes) for future CGM observations. Default: 180 (3 hours).")
     p.add_argument("--max-lines", type=int, default=None, help="Optional limit for debugging.")
+    p.add_argument("--config", type=str, default=None,
+                   help=f"Path to YAML config file. Default: {_default_config_path}")
     p.add_argument("--vision-model", type=str, default=SAVED_SFT_PATH,
                    help="Path to vision model for image encoding.")
     p.add_argument("--vae-config", type=str, default=VAE_CONFIG_PATH,
@@ -792,9 +810,28 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                    help="Device for image encoding (cuda/cpu). Default: auto-detect.")
     p.add_argument("--temp-dir", type=str, default=None,
                    help="Temporary directory for resized images. Default: system temp.")
-    p.add_argument("--pred-dim", type=int, default=PRED_DIM,
-                   help=f"Dimension of prediction target (number of future CGM values). Default: {PRED_DIM}")
+    p.add_argument("--pred-dim", type=int, default=None,
+                   help=f"Dimension of prediction target (number of future CGM values). Default: from config ({PRED_DIM})")
     args = p.parse_args(list(argv) if argv is not None else None)
+    
+    # Reload config if custom config path is provided
+    global METADATA_DIM, CGM_DIM, ACTION_DIM, PRED_DIM
+    global METADATA_PAD_VALUE, CGM_PAD_VALUE, ACTION_PAD_VALUE, PRED_PAD_VALUE
+    if args.config is not None:
+        _config = load_config_from_yaml(args.config)
+        METADATA_DIM = _config['METADATA_DIM']
+        CGM_DIM = _config['CGM_DIM']
+        ACTION_DIM = _config['ACTION_DIM']
+        PRED_DIM = _config['PRED_DIM']
+        METADATA_PAD_VALUE = _config['METADATA_PAD_VALUE']
+        CGM_PAD_VALUE = _config['CGM_PAD_VALUE']
+        ACTION_PAD_VALUE = _config['ACTION_PAD_VALUE']
+        PRED_PAD_VALUE = _config['PRED_PAD_VALUE']
+        print(f"Loaded configuration from: {args.config}")
+    
+    # Override PRED_DIM if explicitly provided via command line
+    if args.pred_dim is not None:
+        PRED_DIM = args.pred_dim
 
     # Initialize image encoder
     print("Initializing ImageEncoder...")
@@ -861,7 +898,7 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                     image_encoder=image_encoder,
                     temp_dir=temp_dir,
                     encoding_stats=encoding_stats if image_encoder is not None else None,
-                    pred_dim=args.pred_dim,
+                    pred_dim=PRED_DIM,  # Use the (possibly overridden) PRED_DIM value
                 )
                 td_eps = chunk_long_trajectory_with_metadata_cgm(
                     metadata_long=metadata_long,
