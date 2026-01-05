@@ -632,6 +632,23 @@ def _concat_episode_batches(batches: List[Any]) -> Any:
 
 
 def main(argv: Optional[Tuple[str, ...]] = None) -> None:
+    # Debug: Output current directory and path information
+    print("=" * 80)
+    print("DEBUG: Path Information")
+    print("=" * 80)
+    print(f"Current working directory (os.getcwd()): {os.getcwd()}")
+    print(f"Script file path (__file__): {__file__}")
+    print(f"Script absolute path: {os.path.abspath(__file__)}")
+    print(f"Script directory: {os.path.dirname(os.path.abspath(__file__))}")
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    print(f"Project root directory: {project_root}")
+    print(f"Food encoder directory: {os.path.join(project_root, 'food_encoder')}")
+    print(f"Food encoder exists: {os.path.exists(os.path.join(project_root, 'food_encoder'))}")
+    print(f"Food encoder __init__.py exists: {os.path.exists(os.path.join(project_root, 'food_encoder', '__init__.py'))}")
+    print(f"sys.path (first 5 entries): {sys.path[:5]}")
+    print("=" * 80)
+    print()
+    
     p = argparse.ArgumentParser()
     p.add_argument("--input-jsonl", required=True)
     p.add_argument("--output-pt", required=True)
