@@ -85,7 +85,7 @@ def create_world_model(
         encoder_units=encoder_units,
         encoder=encoder_cfg,
         dynamics=dynamics_cfg,
-        reward=predict_cfg,
+        predict=predict_cfg,
         num_bins=None,  # Scalar reward
         vmin=None,
         vmax=None,
