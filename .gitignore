@@ -8,8 +8,11 @@ __pycache__/pwm.cpython-310.pyc
 __pycache__/world_model.cpython-310.pyc
 checkpoints/
 encoded_data/
-pwm/__pycache__/
 pwm/config/
 pwm/utils/__pycache__/
 collated_data/*
+__pycache__/
+**/__pycache__/
+**/__pycache__/*
+
 
