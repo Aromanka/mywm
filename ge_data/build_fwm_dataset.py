@@ -52,6 +52,7 @@ import os
 import sys
 import tempfile
 import time
+import traceback
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -460,7 +461,17 @@ def extract_food_events(
         food_items = meal.get("food_items", []) or []
         
         # Convert this meal to an action vector using VAE encoding
-        vec, image_paths = action_vector_from_meal(food_items, image_encoder, temp_dir, encoding_stats)
+        try:
+            vec, image_paths = action_vector_from_meal(food_items, image_encoder, temp_dir, encoding_stats)
+        except Exception as e:
+            # Debug: Show detailed error information
+            error_msg = f"[ERROR] Failed to encode meal {day_str} {meal_name} at {t_str}: {type(e).__name__}: {str(e)}"
+            print(error_msg)
+            # Print traceback for debugging
+            traceback.print_exc()
+            # Use zero vector as fallback
+            vec = torch.zeros(ACTION_DIM, dtype=torch.float32)
+            image_paths = []
         
         # Calculate mean of encoding result
         vec_mean = vec.mean().item() if vec.numel() > 0 else 0.0
