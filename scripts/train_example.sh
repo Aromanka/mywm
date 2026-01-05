@@ -11,14 +11,4 @@ python train_wm.py \
     --lr 2e-5 \
     --device cuda
 
-# Longer training with more steps
-# python train_wm.py \
-#     --data encoded_data/dataset.pt \
-#     --output-dir checkpoints \
-#     --pretrain-steps 5000 \
-#     --batch-size 512 \
-#     --horizon 64 \
-#     --lr 1e-3 \
-#     --save-interval 200 \
-#     --device cuda
 

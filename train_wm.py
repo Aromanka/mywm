@@ -40,20 +40,22 @@ def load_dataset(path: str):
     print(f"Loading dataset from: {path}")
     dataset = torch.load(path, weights_only=False)
     print(f"Dataset keys: {list(dataset.keys())}")
-    print(f"Shapes: obs={dataset['obs'].shape}, action={dataset['action'].shape}, reward={dataset['reward'].shape}")
+    print(f"Shapes: metadata={dataset['metadata'].shape}, cgm={dataset['cgm'].shape}, action={dataset['action'].shape}, predict={dataset['predict'].shape}")
     return dataset
 
 
 def create_world_model(
-    obs_dim: int,
+    metadata_dim: int,
+    cgm_dim: int,
     action_dim: int,
+    predict_dim: int,
     latent_dim: int = 512,
     units: list = [512, 512, 512],
     encoder_units: list = [512, 512],
     device: str = "cuda",
 ) -> WorldModel:
     """Create world model using mywm.world_model.WorldModel."""
-    print(f"Creating WorldModel: obs_dim={obs_dim}, action_dim={action_dim}, latent_dim={latent_dim}")
+    print(f"Creating WorldModel: metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, action_dim={action_dim}, predict_dim={predict_dim}, latent_dim={latent_dim}")
     
     # Default encoder config
     encoder_cfg = {
@@ -74,7 +76,9 @@ def create_world_model(
     }
     
     wm = WorldModel(
-        observation_dim=obs_dim,
+        metadata_dim=metadata_dim,
+        cgm_dim=cgm_dim,
+        predict_dim=predict_dim,
         action_dim=action_dim,
         latent_dim=latent_dim,
         units=units,
