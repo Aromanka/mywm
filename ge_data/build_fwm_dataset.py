@@ -56,27 +56,21 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
-try:
-    import yaml
-except ImportError:
-    raise ImportError("PyYAML is required. Install it with: pip install PyYAML")
-
+import yaml
 import torch
 from tensordict import TensorDict  # type: ignore
 from PIL import Image
-try:
-    from tqdm import tqdm
-except ImportError:
-    # Fallback if tqdm is not available
-    def tqdm(iterable, *args, **kwargs):
-        return iterable
+from tqdm import tqdm
 
 _HAS_TENSORDICT = True
 
 # Import food encoder modules
 # Add project root directory to path to import food_encoder module
 # build_fwm_dataset.py is in ge_data/, so we need to go up one level to project root
-project_root = "/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/mywm"
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
 from food_encoder import ImageEncoder, SAVED_SFT_PATH, VAE_CHECKPOINT_PATH, VAE_CONFIG_PATH  # type: ignore
 
 
