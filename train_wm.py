@@ -246,9 +246,11 @@ def train_world_model(
     )
     
     # Optional: observation normalization
-    obs = torch.cat([metadata, cgm], dim=-1)
-    obs_rms = RunningMeanStd(shape=(obs.shape[-1],), device=device)
-    obs_rms.update(obs.reshape(-1, obs.shape[-1]))
+    # Create separate normalization for metadata and cgm
+    metadata_rms = RunningMeanStd(shape=(metadata_dim,), device=device)
+    cgm_rms = RunningMeanStd(shape=(cgm_dim,), device=device)
+    metadata_rms.update(metadata.reshape(-1, metadata_dim))
+    cgm_rms.update(cgm.reshape(-1, cgm_dim))
     
     # Training loop
     print(f"\nStarting training for {pretrain_steps} steps...")
@@ -258,9 +260,9 @@ def train_world_model(
         # Sample batch
         metadata_batch, cgm_batch, act_batch, pred_batch = buffer.sample()
         
-        # Normalize observations
-        metadata_batch = obs_rms.normalize(metadata_batch)
-        cgm_batch = obs_rms.normalize(cgm_batch)
+        # Normalize observations separately
+        metadata_batch = metadata_rms.normalize(metadata_batch)
+        cgm_batch = cgm_rms.normalize(cgm_batch)
         
         # Forward pass
         optimizer.zero_grad()
@@ -302,7 +304,8 @@ def train_world_model(
             "world_model": wm.state_dict(),
             "optimizer": optimizer.state_dict(),
             "step": pretrain_steps,
-            "obs_rms": obs_rms,
+            "metadata_rms": metadata_rms,
+            "cgm_rms": cgm_rms,
         },
         final_path,
     )
