@@ -202,6 +202,7 @@ def train_world_model(
         metadata_dim=metadata_dim,
         cgm_dim=cgm_dim,
         action_dim=act_dim,
+        predict_dim=1,
         latent_dim=512,
         units=[512, 512, 512],
         encoder_units=[512, 512],

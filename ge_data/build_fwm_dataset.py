@@ -79,9 +79,9 @@ from food_encoder import ImageEncoder, SAVED_SFT_PATH, VAE_CHECKPOINT_PATH, VAE_
 
 # Import config from same directory
 # Add current directory to path to enable importing config module
-ge_data_dir = os.path.dirname(os.path.abspath(__file__))
-if ge_data_dir not in sys.path:
-    sys.path.insert(0, ge_data_dir)
+# ge_data_dir = os.path.dirname(os.path.abspath(__file__))
+# if ge_data_dir not in sys.path:
+#     sys.path.insert(0, ge_data_dir)
 from config import (  # type: ignore
     METADATA_DIM,
     CGM_DIM,
