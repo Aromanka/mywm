@@ -3,7 +3,7 @@
 
 # Basic training
 python train_wm.py \
-    --data encoded_data/dataset.pt \
+    --data encoded_data/dataset_2.pt \
     --output-dir checkpoints \
     --pretrain-steps 1000 \
     --batch-size 256 \

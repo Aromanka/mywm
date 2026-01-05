@@ -5,3 +5,4 @@ wandb
 transformers
 accelerate
 tensorboard
+hydra-submitit-launcher
