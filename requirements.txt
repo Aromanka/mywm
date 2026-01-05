@@ -1,0 +1,7 @@
+tensordict
+torchrl
+pytorch_lightning
+wandb
+transformers
+accelerate
+tensorboard
