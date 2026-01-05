@@ -8,7 +8,7 @@ python train_wm.py \
     --pretrain-steps 1000 \
     --batch-size 256 \
     --horizon 32 \
-    --lr 2e-3 \
+    --lr 2e-5 \
     --device cuda
 
 # Longer training with more steps
