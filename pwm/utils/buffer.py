@@ -81,20 +81,29 @@ class Buffer:
         """
         Prepare a sampled batch for training (post-processing).
         Expects `td` to be a TensorDict with batch size TxB.
+        Returns metadata, cgm, action, predict.
         """
-        obs = td["obs"]
+        metadata = td["metadata"]
+        cgm = td["cgm"]
         action = td["action"][1:]
-        reward = td["reward"][1:].unsqueeze(-1)
+        predict = td["pred"][1:]
         if self.terminate:
             term = td["term"][1:].unsqueeze(-1)
-            return self._to_device(obs, action, reward, term)
+            return self._to_device(metadata, cgm, action, predict, term)
         else:
-            return self._to_device(obs, action, reward)
+            return self._to_device(metadata, cgm, action, predict)
 
     def add(self, td):
         """Add an episode to the buffer."""
+        # Use pred to determine episode length (same as reward in old version)
+        # pred shape: (T, pred_dim) or (T,), squeeze to get (T,)
+        pred_shape = td["pred"].shape
+        if len(pred_shape) > 1:
+            episode_length = pred_shape[0]
+        else:
+            episode_length = td["pred"].numel()
         td["episode"] = (
-            torch.ones_like(td["reward"].squeeze(), dtype=torch.int32) * self._num_eps
+            torch.ones(episode_length, dtype=torch.int32, device=td["pred"].device) * self._num_eps
         )
         if self._num_eps == 0:
             self._buffer = self._init(td)
@@ -104,13 +113,14 @@ class Buffer:
 
     def add_batch(self, td):
         """Add a batch of episodes to the buffer."""
-        num_eps = td["reward"].shape[0]
-        ep_len = td["reward"].shape[1]
+        # Use pred to determine episode dimensions (same as reward in old version)
+        num_eps = td["pred"].shape[0]
+        ep_len = td["pred"].shape[1]
         max_eps = self._capacity // ep_len
         eps_that_fit = min(num_eps, max_eps)
         print(f"Can fit {eps_that_fit} episodes into buffer")
         td = td[torch.randint(0, num_eps, (eps_that_fit,))]
-        episodes = torch.ones_like(td["reward"], dtype=torch.int32) * torch.arange(
+        episodes = torch.ones_like(td["pred"], dtype=torch.int32) * torch.arange(
             0, eps_that_fit, dtype=torch.int32
         ).view((-1, 1))
         td["episode"] = episodes
