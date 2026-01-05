@@ -428,10 +428,11 @@ def extract_food_events(
     if not isinstance(food_data, dict):
         return events
 
+    # Collect all meals to process first (for progress bar)
+    meals_to_process: List[Tuple[str, str, Dict[str, Any]]] = []  # (day_str, meal_name, meal)
     for day_str, meals in food_data.items():
         if not isinstance(meals, dict):
             continue
-        day = _parse_date(day_str)
         for meal_name, meal in meals.items():  # meal_name: "B", "L", "D", etc.
             if not isinstance(meal, dict):
                 continue
@@ -446,9 +447,32 @@ def extract_food_events(
             food_items = meal.get("food_items", []) or []
             if not isinstance(food_items, list) or len(food_items) == 0:
                 continue
-            # Convert this meal to an action vector using VAE encoding
-            vec, image_paths = action_vector_from_meal(food_items, image_encoder, temp_dir, encoding_stats)
-            events.append(MealEvent(ts=dt, vec=vec, image_paths=image_paths))
+            meals_to_process.append((day_str, meal_name, meal))
+    
+    # Process meals with progress bar
+    total_mean = 0.0
+    count = 0
+    pbar = tqdm(meals_to_process, desc="Encoding meals | mean: 0.0000", unit="meal")
+    
+    for day_str, meal_name, meal in pbar:
+        t_str = meal.get("time", None)
+        dt = datetime.strptime(f"{day_str}T{t_str}", ISO_TS)
+        food_items = meal.get("food_items", []) or []
+        
+        # Convert this meal to an action vector using VAE encoding
+        vec, image_paths = action_vector_from_meal(food_items, image_encoder, temp_dir, encoding_stats)
+        
+        # Calculate mean of encoding result
+        vec_mean = vec.mean().item() if vec.numel() > 0 else 0.0
+        total_mean = (total_mean * count + vec_mean) / (count + 1)
+        count += 1
+        
+        # Update progress bar description with current mean
+        pbar.set_description(f"Encoding meals | mean: {total_mean:.4f}")
+        
+        events.append(MealEvent(ts=dt, vec=vec, image_paths=image_paths))
+    
+    pbar.close()
 
     events.sort(key=lambda e: e.ts)
     return events
@@ -552,35 +576,33 @@ def build_long_trajectory_from_record(
     #   reward:      r_0          r_1          r_2        ...    r_{L-1}
     #
     # Each action a_i represents what happened during interval [cgm_i, cgm_{i+1}).
-    # For each meal at time t_meal, we find interval i such that:
-    #     cgm_times[i] <= t_meal < cgm_times[i+1]
-    # and assign (or accumulate if multiple meals fall in same interval) the meal vector to action_long[i].
+    # For each CGM interval i, we find all meals in [cgm_i, cgm_{i+1}) and use the LAST one.
     #
-    # Note: Typically B/L/D are hours apart, so they rarely collide in the same CGM interval
-    # (CGM sampling is usually 5-15 min). If collision occurs, we sum the nutrition vectors.
+    # Strategy: For each CGM interval, find the last meal event that falls within it.
     if events:
         cgm_times = [t for (t, _) in pts]
-        j = 0  # current CGM interval index
-        for ev in events:
-            # Advance j to find the interval containing this meal
-            while j + 1 < len(cgm_times) and cgm_times[j + 1] <= ev.ts:
-                j += 1
-            if j >= L:
-                # Meal is after the last CGM point; skip
-                continue
-            if not (cgm_times[j] <= ev.ts < cgm_times[j + 1]):
-                # Meal is before the first CGM timestamp; skip
-                continue
+        # For each CGM interval [cgm_i, cgm_{i+1}), find the last meal event within it
+        for i in range(L):
+            interval_start = cgm_times[i]
+            interval_end = cgm_times[i + 1]
             
-            v = ev.vec
-            if v.numel() < act_dim:
-                # Should not happen if action_vector_from_meal always returns ACTION_DIM
-                tmp = torch.zeros((act_dim,), dtype=torch.float32)
-                tmp[: v.numel()] = v
-                v = tmp
-            # Assign meal vector to this CGM interval
-            # Note: += handles rare case of multiple meals in same interval
-            action_long[j] += v.to(dtype=torch.float32)
+            # Find all events in this interval
+            events_in_interval = []
+            for ev in events:
+                if interval_start <= ev.ts < interval_end:
+                    events_in_interval.append(ev)
+            
+            # If there are events in this interval, use the last one (most recent)
+            if events_in_interval:
+                last_event = events_in_interval[-1]  # Last event in the interval
+                v = last_event.vec
+                if v.numel() < act_dim:
+                    # Should not happen if action_vector_from_meal always returns ACTION_DIM
+                    tmp = torch.zeros((act_dim,), dtype=torch.float32)
+                    tmp[: v.numel()] = v
+                    v = tmp
+                # Assign the last meal vector to this CGM interval
+                action_long[i] = v.to(dtype=torch.float32)
 
     # ========== Reward: Aligned with Actions ==========
     # Reward r_i corresponds to the outcome of action a_i (meal in interval [cgm_i, cgm_{i+1})).
