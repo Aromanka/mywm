@@ -2,11 +2,22 @@ import torch
 
 
 def fix_numerical(data_list, target_dim=None):
+    # Handle None or empty input
+    if data_list is None:
+        data_list = []
+    
+    # Determine result size
     if target_dim:
         result = [0.0] * target_dim
+        # Only process up to target_dim items to avoid index out of range
+        max_items = min(len(data_list), target_dim)
     else:
-        result = [0.0] * len(data_list)
-    for i, item in enumerate(data_list):
+        result = [0.0] * len(data_list) if data_list else []
+        max_items = len(data_list)
+    
+    # Process items up to max_items
+    for i in range(max_items):
+        item = data_list[i]
         if isinstance(item, (int, float)):
             result[i] = float(item)
         elif isinstance(item, str):
@@ -42,5 +53,6 @@ def xlife_metadata_extract(metadata_dict: dict) -> list:
     res = []
     res.extend(fix_numerical(physical, 6))
     res.extend(fix_numerical(blood, 77))
+    print(f"metadata obs list: {res}")
     return res
 
