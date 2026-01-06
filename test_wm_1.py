@@ -413,6 +413,13 @@ def main():
         action_ep = action[episode_idx].to(device)  # (T, action_dim)
         pred_ep = pred[episode_idx].to(device)  # (T, pred_dim)
         
+        # Debug: Output all data dimensions
+        print(f"  [DEBUG] Original episode data dimensions:")
+        print(f"    metadata_ep: {metadata_ep.shape}")
+        print(f"    cgm_ep: {cgm_ep.shape}")
+        print(f"    action_ep: {action_ep.shape}")
+        print(f"    pred_ep: {pred_ep.shape}")
+        
         # Determine horizon
         horizon = args.horizon if args.horizon is not None else T
         horizon = min(horizon, T)
@@ -429,6 +436,13 @@ def main():
         action_ep = action_ep[:horizon_obs]  # Keep action[0] as placeholder
         pred_ep = pred_ep[:horizon_obs]  # pred[0] is also placeholder
         
+        # Debug: Output truncated data dimensions
+        print(f"  [DEBUG] After truncation to horizon={horizon} (horizon_obs={horizon_obs}, horizon_trans={horizon_trans}):")
+        print(f"    metadata_ep: {metadata_ep.shape}")
+        print(f"    cgm_ep: {cgm_ep.shape}")
+        print(f"    action_ep: {action_ep.shape}")
+        print(f"    pred_ep: {pred_ep.shape}")
+        
         # Perform inference
         with torch.no_grad():
             pred_pred, zs = predict_with_world_model(
@@ -441,6 +455,11 @@ def main():
                 task=None,
             )
         
+        # Debug: Output inference results dimensions
+        print(f"  [DEBUG] Inference results dimensions:")
+        print(f"    pred_pred: {pred_pred.shape}")
+        print(f"    zs (latent states): {zs.shape}")
+        
         # Align predictions with ground truth
         # pred_ep[0] is placeholder, so we compare pred_ep[1:] with pred_pred
         # pred_pred has shape (horizon_trans, pred_dim)
@@ -448,6 +467,11 @@ def main():
         pred_len = min(horizon_trans, pred_pred.shape[0])
         pred_gt_aligned = pred_ep[1:pred_len+1]  # Skip placeholder at index 0
         pred_pred = pred_pred[:pred_len]  # Ensure same length
+        
+        # Debug: Output aligned predictions dimensions
+        print(f"  [DEBUG] Aligned predictions dimensions (pred_len={pred_len}):")
+        print(f"    pred_gt_aligned: {pred_gt_aligned.shape}")
+        print(f"    pred_pred (aligned): {pred_pred.shape}")
         
         # Calculate MSE for each prediction dimension
         mse_per_dim = []
