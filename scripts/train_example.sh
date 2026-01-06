@@ -9,6 +9,8 @@ python train_wm.py \
     --batch-size 256 \
     --horizon 32 \
     --lr 2e-5 \
-    --device cuda
+    --device cuda \
+    --scheduler-gamma 0.95 \
+    --scheduler-step-size 1
 
 

@@ -180,6 +180,8 @@ def train_world_model(
     grad_norm: float = 20.0,
     device: str = "cuda",
     save_interval: int = 100,
+    scheduler_gamma: float = 1.0,
+    scheduler_step_size: int = 1,
 ):
     """Train world model on preprocessed dataset."""
     
@@ -253,6 +255,16 @@ def train_world_model(
         lr=lr,
     )
     
+    # Learning rate scheduler
+    if scheduler_gamma < 1.0:
+        scheduler = torch.optim.lr_scheduler.StepLR(
+            optimizer, step_size=scheduler_step_size, gamma=scheduler_gamma
+        )
+        print(f"Learning rate scheduler enabled: gamma={scheduler_gamma}, step_size={scheduler_step_size}")
+    else:
+        scheduler = None
+        print("Learning rate scheduler disabled (scheduler_gamma >= 1.0)")
+    
     # Optional: observation normalization
     # Create separate normalization for metadata and cgm
     metadata_rms = RunningMeanStd(shape=(metadata_dim,), device=device)
@@ -281,6 +293,13 @@ def train_world_model(
         grad_norm_val = clip_grad_norm_(wm.parameters(), grad_norm)
         optimizer.step()
         
+        # Update learning rate
+        if scheduler is not None:
+            scheduler.step()
+            current_lr = optimizer.param_groups[0]['lr']
+        else:
+            current_lr = lr
+        
         # Logging
         if (step + 1) % 10 == 0:
             print(
@@ -288,35 +307,36 @@ def train_world_model(
                 f"Loss: {loss.item():.4f} | "
                 f"Dyn: {dyn_loss:.4f} | "
                 f"Pred: {pred_loss:.4f} | "
-                f"Grad: {grad_norm_val:.2f}"
+                f"Grad: {grad_norm_val:.2f} | "
+                f"LR: {current_lr:.2e}"
             )
         
         # Save checkpoint
         if (step + 1) % save_interval == 0:
             checkpoint_path = os.path.join(output_dir, f"wm_step_{step+1}.pt")
-            torch.save(
-                {
-                    "world_model": wm.state_dict(),
-                    "optimizer": optimizer.state_dict(),
-                    "step": step + 1,
-                    "loss": loss.item(),
-                },
-                checkpoint_path,
-            )
+            checkpoint_dict = {
+                "world_model": wm.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "step": step + 1,
+                "loss": loss.item(),
+            }
+            if scheduler is not None:
+                checkpoint_dict["scheduler"] = scheduler.state_dict()
+            torch.save(checkpoint_dict, checkpoint_path)
             print(f"Saved checkpoint: {checkpoint_path}")
     
     # Final save
     final_path = os.path.join(output_dir, "wm_final.pt")
-    torch.save(
-        {
-            "world_model": wm.state_dict(),
-            "optimizer": optimizer.state_dict(),
-            "step": pretrain_steps,
-            "metadata_rms": metadata_rms,
-            "cgm_rms": cgm_rms,
-        },
-        final_path,
-    )
+    final_dict = {
+        "world_model": wm.state_dict(),
+        "optimizer": optimizer.state_dict(),
+        "step": pretrain_steps,
+        "metadata_rms": metadata_rms,
+        "cgm_rms": cgm_rms,
+    }
+    if scheduler is not None:
+        final_dict["scheduler"] = scheduler.state_dict()
+    torch.save(final_dict, final_path)
     print(f"\nTraining complete! Final model saved to: {final_path}")
     
     return wm
@@ -333,6 +353,8 @@ def main():
     parser.add_argument("--grad-norm", type=float, default=20.0, help="Gradient clipping norm")
     parser.add_argument("--device", default="cuda", help="Device (cuda/cpu)")
     parser.add_argument("--save-interval", type=int, default=100, help="Save checkpoint every N steps")
+    parser.add_argument("--scheduler-gamma", type=float, default=1.0, help="Learning rate decay factor (1.0 = no decay, <1.0 = decay)")
+    parser.add_argument("--scheduler-step-size", type=int, default=1, help="Number of steps between learning rate decay")
     
     args = parser.parse_args()
     
@@ -346,6 +368,8 @@ def main():
         grad_norm=args.grad_norm,
         device=args.device,
         save_interval=args.save_interval,
+        scheduler_gamma=args.scheduler_gamma,
+        scheduler_step_size=args.scheduler_step_size,
     )
 
 
