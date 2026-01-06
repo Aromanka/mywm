@@ -428,9 +428,9 @@ def extract_food_events(
     # Process meals with progress bar
     total_mean = 0.0
     count = 0
-    pbar = tqdm(meals_to_process, desc="Encoding meals | mean: 0.0000", unit="meal")
-    
-    for day_str, meal_name, meal in pbar:
+    # pbar = tqdm(meals_to_process, desc="Encoding meals | mean: 0.0000", unit="meal")
+    # for day_str, meal_name, meal in pbar:
+    for day_str, meal_name, meal in meals_to_process:
         t_str = meal.get("time", None)
         dt = datetime.strptime(f"{day_str}T{t_str}", ISO_TS)
         food_items = meal.get("food_items", []) or []
@@ -452,13 +452,10 @@ def extract_food_events(
         vec_mean = vec.mean().item() if vec.numel() > 0 else 0.0
         total_mean = (total_mean * count + vec_mean) / (count + 1)
         count += 1
-        
+        events.append(MealEvent(ts=dt, vec=vec, image_paths=image_paths))        
         # Update progress bar description with current mean
-        pbar.set_description(f"Encoding meals | mean: {total_mean:.4f}")
-        
-        events.append(MealEvent(ts=dt, vec=vec, image_paths=image_paths))
-    
-    pbar.close()
+        # pbar.set_description(f"Encoding meals | mean: {total_mean:.4f}")
+    # pbar.close()
 
     events.sort(key=lambda e: e.ts)
     return events

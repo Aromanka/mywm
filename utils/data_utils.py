@@ -53,6 +53,6 @@ def xlife_metadata_extract(metadata_dict: dict) -> list:
     res = []
     res.extend(fix_numerical(physical, 6))
     res.extend(fix_numerical(blood, 77))
-    print(f"metadata obs list: {res}")
+    # print(f"metadata obs list: {res}")
     return res
 
