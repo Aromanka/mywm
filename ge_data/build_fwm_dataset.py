@@ -72,7 +72,7 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 from food_encoder import ImageEncoder, SAVED_SFT_PATH, VAE_CHECKPOINT_PATH, VAE_CONFIG_PATH  # type: ignore
-
+from utils.data_utils import xlife_metadata_extract
 
 def load_config_from_yaml(config_path: Optional[str] = None) -> Dict[str, Any]:
     with open(config_path, 'r', encoding='utf-8') as f:
@@ -180,19 +180,14 @@ def resize_image_to_512x512(image_path: str, output_path: Optional[str] = None) 
 
 def extract_metadata(metadata_dict: Dict[str, Any], metadata_dim: int = METADATA_DIM) -> torch.Tensor:
     """
-    Extract metadata vector from JSONL record's "metadata" field.
-    
     Args:
         metadata_dict: Dictionary from JSONL record's "metadata" field
         metadata_dim: Target dimension for metadata vector
-    
     Returns:
         Tensor of shape (metadata_dim,) containing metadata features.
-        Currently returns zero tensor as placeholder.
     """
-    # TODO: Implement actual metadata extraction logic
-    # For now, return zero tensor
-    return torch.zeros(metadata_dim, dtype=torch.float32)
+    metadata_list = xlife_metadata_extract(metadata_dict)
+    return torch.tensor(metadata_list, dtype=torch.float32)
 
 
 def evaluate_single_glucose(glucose: float) -> float:
