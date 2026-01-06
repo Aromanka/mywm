@@ -80,6 +80,6 @@ foury_file_path = {
 }
 
 # =================VAE训练配置=================
-VAE_HIDDEN_STATES_PATH = "/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/encoders/action_encoder/data_gen/hidden_states.pt"
-VAE_CHECKPOINT_PATH = r"/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/mywm/food_encoder/logs/version_12/checkpoints/last.ckpt"
-VAE_CONFIG_PATH = r"/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/mywm/food_encoder/vae/configs/vae.yaml"
+# VAE_HIDDEN_STATES_PATH = "/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/encoders/action_encoder/data_gen/hidden_states.pt"
+VAE_CHECKPOINT_PATH = r"/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/encoders/action_encoder/logs/VanillaVAE/version_18/checkpoints/last.ckpt"
+VAE_CONFIG_PATH = r"/home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/encoders/action_encoder/vae/configs/vae.yaml"
