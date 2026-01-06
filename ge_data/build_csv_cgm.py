@@ -3,9 +3,9 @@ Extract CGM data from JSONL file and save to CSV.
 
 Reads JSONL file where each line contains a record with "cgm_data" field,
 extracts all CGM points (timestamp, value), and saves to CSV with columns:
-- ID: subject_id from the JSONL record
 - date: Timestamp string in format "YYYY-MM-DD HH:MM:SS" (space separator)
 - CGM: glucose value (float)
+- ID: subject_id from the JSONL record
 """
 
 import argparse
@@ -82,11 +82,11 @@ def save_to_csv(pts: List[Tuple[datetime, float, Any]], output_csv: str) -> None
     
     with open(output_csv, "w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["ID", "date", "CGM"])
+        writer.writerow(["date", "CGM", "ID"])
         for dt, val, subject_id in pts:
             # Format as "YYYY-MM-DD HH:MM:SS" (space instead of T)
             date_str = dt.strftime("%Y-%m-%d %H:%M:%S")
-            writer.writerow([subject_id, date_str, val])
+            writer.writerow([date_str, val, subject_id])
 
 
 def main():
