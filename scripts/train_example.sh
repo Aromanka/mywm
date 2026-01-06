@@ -4,8 +4,8 @@
 # Basic training
 python train_wm.py \
     --data encoded_data/dataset_2.pt \
-    --output-dir checkpoints \
-    --pretrain-steps 1000 \
+    --output-dir checkpoints/v1 \
+    --pretrain-steps 2000 \
     --batch-size 256 \
     --horizon 32 \
     --lr 2e-5 \
