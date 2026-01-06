@@ -3,7 +3,7 @@ Extract CGM data from JSONL file and save to CSV.
 
 Reads JSONL file where each line contains a record with "cgm_data" field,
 extracts all CGM points (timestamp, value), and saves to CSV with columns:
-- date: ISO timestamp string
+- date: Timestamp string in format "YYYY-MM-DD HH:MM:SS" (space separator)
 - CGM: glucose value (float)
 """
 
@@ -16,8 +16,12 @@ ISO_TS = "%Y-%m-%dT%H:%M:%S"
 
 
 def _parse_iso(ts: str) -> datetime:
-    """Parse ISO timestamp string to datetime."""
-    return datetime.strptime(ts, ISO_TS)
+    """Parse ISO timestamp string to datetime (supports both T and space separator)."""
+    # Try with T first, then with space
+    try:
+        return datetime.strptime(ts, ISO_TS)
+    except ValueError:
+        return datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")
 
 
 def _safe_float(x: Any) -> float:
@@ -78,7 +82,9 @@ def save_to_csv(pts: List[Tuple[datetime, float]], output_csv: str) -> None:
         writer = csv.writer(f)
         writer.writerow(["date", "CGM"])
         for dt, val in pts:
-            writer.writerow([dt.strftime(ISO_TS), val])
+            # Format as "YYYY-MM-DD HH:MM:SS" (space instead of T)
+            date_str = dt.strftime("%Y-%m-%d %H:%M:%S")
+            writer.writerow([date_str, val])
 
 
 def main():
