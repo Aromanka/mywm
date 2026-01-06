@@ -523,15 +523,12 @@ def build_long_trajectory_from_record(
     pts.sort(key=lambda x: x[0])
     if len(pts) < 2:
         raise ValueError("Need at least 2 CGM points to form transitions.")
-    print(f"len(pts): {len(pts)}")
-    print(f"pts[:100]: {pts[:100]}")
-    input("#:")
 
     M = len(pts)  # Number of CGM timesteps
     L = M - 1  # Number of transitions
     
     # Food events -> actions aligned to CGM intervals
-    events = extract_food_events(food_data, image_encoder=image_encoder, temp_dir=temp_dir, encoding_stats=encoding_stats)
+    events =  extract_food_events(food_data, image_encoder=image_encoder, temp_dir=temp_dir, encoding_stats=encoding_stats)
     act_dim = _infer_act_dim(events)
 
     # Build metadata vectors per CGM timestamp
@@ -544,6 +541,8 @@ def build_long_trajectory_from_record(
     cgm_vals = [_safe_float(v) for (_, v) in pts]  # (M,)
     cgm_vals_tensor = torch.tensor(cgm_vals, dtype=torch.float32)  # (M,)
     # Expand each scalar value to CGM_DIM dimensions by repeating
+    print(f"cgm_vals_tensor: {cgm_vals_tensor.shape}")
+    input("#:")
     cgm_long = cgm_vals_tensor.unsqueeze(-1).repeat(1, CGM_DIM)  # (M, CGM_DIM)
 
     # Initialize action_long as zeros; we'll assign meal vectors to their corresponding CGM intervals.
