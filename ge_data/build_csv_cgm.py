@@ -3,6 +3,7 @@ Extract CGM data from JSONL file and save to CSV.
 
 Reads JSONL file where each line contains a record with "cgm_data" field,
 extracts all CGM points (timestamp, value), and saves to CSV with columns:
+- ID: subject_id from the JSONL record
 - date: Timestamp string in format "YYYY-MM-DD HH:MM:SS" (space separator)
 - CGM: glucose value (float)
 """
@@ -41,9 +42,9 @@ def _safe_float(x: Any) -> float:
     return float("nan")
 
 
-def extract_cgm_points(input_jsonl: str) -> List[Tuple[datetime, float]]:
-    """Extract all CGM points from JSONL file."""
-    pts: List[Tuple[datetime, float]] = []
+def extract_cgm_points(input_jsonl: str) -> List[Tuple[datetime, float, Any]]:
+    """Extract all CGM points from JSONL file with subject_id."""
+    pts: List[Tuple[datetime, float, Any]] = []
     
     with open(input_jsonl, "r", encoding="utf-8") as f:
         for line in f:
@@ -53,6 +54,7 @@ def extract_cgm_points(input_jsonl: str) -> List[Tuple[datetime, float]]:
             
             try:
                 record = json.loads(line)
+                subject_id = record.get("subject_id", "")
                 cgm_data = record.get("cgm_data", []) or []
                 
                 for item in cgm_data:
@@ -63,7 +65,7 @@ def extract_cgm_points(input_jsonl: str) -> List[Tuple[datetime, float]]:
                         continue
                     try:
                         dt = _parse_iso(ts)
-                        pts.append((dt, _safe_float(val)))
+                        pts.append((dt, _safe_float(val), subject_id))
                     except ValueError:
                         continue
             except Exception:
@@ -74,17 +76,17 @@ def extract_cgm_points(input_jsonl: str) -> List[Tuple[datetime, float]]:
     return pts
 
 
-def save_to_csv(pts: List[Tuple[datetime, float]], output_csv: str) -> None:
+def save_to_csv(pts: List[Tuple[datetime, float, Any]], output_csv: str) -> None:
     """Save CGM points to CSV file."""
     import csv
     
     with open(output_csv, "w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["date", "CGM"])
-        for dt, val in pts:
+        writer.writerow(["ID", "date", "CGM"])
+        for dt, val, subject_id in pts:
             # Format as "YYYY-MM-DD HH:MM:SS" (space instead of T)
             date_str = dt.strftime("%Y-%m-%d %H:%M:%S")
-            writer.writerow([date_str, val])
+            writer.writerow([subject_id, date_str, val])
 
 
 def main():
