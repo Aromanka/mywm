@@ -523,6 +523,9 @@ def build_long_trajectory_from_record(
     pts.sort(key=lambda x: x[0])
     if len(pts) < 2:
         raise ValueError("Need at least 2 CGM points to form transitions.")
+    print(f"len(pts): {len(pts)}")
+    print(f"pts[:100]: {pts[:100]}")
+    input("#:")
 
     M = len(pts)  # Number of CGM timesteps
     L = M - 1  # Number of transitions
