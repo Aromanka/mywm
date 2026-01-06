@@ -484,7 +484,11 @@ def build_long_trajectory_from_record(
 
     Timeline:
     - Based on cgm_data sorted by timestamp.
-    - metadata_long and cgm_long length M, transitions L=M-1.
+    - Uses sliding window of size CGM_DIM to create cgm_long.
+    - If there are M_original CGM points, we create M = M_original - CGM_DIM + 1 windows.
+    - Each window contains CGM_DIM consecutive CGM values.
+    - Each window has a corresponding prediction of pred_dim future CGM values.
+    - L = M (each window corresponds to one prediction).
     
     Args:
         record: One JSONL record (dict)
@@ -495,10 +499,10 @@ def build_long_trajectory_from_record(
         pred_dim: Dimension of prediction target (number of future CGM values to predict)
     
     Returns:
-        metadata_long: (M, METADATA_DIM) - metadata vector for each timestep
-        cgm_long: (M, CGM_DIM) - CGM vector for each timestep
-        action_long: (L, ACTION_DIM) - action vectors for each transition
-        pred_long: (L, pred_dim) - future CGM values (prediction target) for each transition
+        metadata_long: (M, METADATA_DIM) - metadata vector for each window
+        cgm_long: (M, CGM_DIM) - sliding window of CGM values for each window
+        action_long: (L, ACTION_DIM) - action vectors for each window (L = M)
+        pred_long: (L, pred_dim) - future CGM values (prediction target) for each window
     """
     metadata_dict = record.get("metadata", {}) or {}
     cgm_data = record.get("cgm_data", []) or []
@@ -521,76 +525,88 @@ def build_long_trajectory_from_record(
             continue
         pts.append((dt, _safe_float(val)))
     pts.sort(key=lambda x: x[0])
-    if len(pts) < 2:
-        raise ValueError("Need at least 2 CGM points to form transitions.")
+    # Need at least CGM_DIM points for the sliding window, plus pred_dim points for prediction
+    min_pts_required = CGM_DIM + pred_dim
+    if len(pts) < min_pts_required:
+        raise ValueError(f"Need at least {min_pts_required} CGM points (CGM_DIM={CGM_DIM} + pred_dim={pred_dim}) to form sliding windows with predictions.")
 
-    M = len(pts)  # Number of CGM timesteps
-    L = M - 1  # Number of transitions
+    # Extract CGM values
+    cgm_vals = [_safe_float(v) for (_, v) in pts]  # (M_original,)
+    cgm_times = [t for (t, _) in pts]
+    M_original = len(pts)
+    
+    # Build cgm_long using sliding window of size CGM_DIM
+    # Number of valid windows: M = M_original - CGM_DIM + 1
+    M = M_original - min_pts_required + 1
+    if M <= 0:
+        raise ValueError(f"Not enough CGM points to form sliding windows: {M_original} points, need at least {CGM_DIM}")
+    
+    # Build cgm_long: each row is a sliding window of CGM_DIM consecutive values
+    cgm_long = torch.zeros((M, CGM_DIM), dtype=torch.float32)
+    for i in range(M):
+        # Window i contains cgm_vals[i:i+CGM_DIM]
+        window_vals = cgm_vals[i:i+CGM_DIM]
+        cgm_long[i] = torch.tensor(window_vals, dtype=torch.float32)
+    
+    # L = M (each window corresponds to one prediction)
+    L = M
     
     # Food events -> actions aligned to CGM intervals
-    events =  extract_food_events(food_data, image_encoder=image_encoder, temp_dir=temp_dir, encoding_stats=encoding_stats)
+    events = extract_food_events(food_data, image_encoder=image_encoder, temp_dir=temp_dir, encoding_stats=encoding_stats)
     act_dim = _infer_act_dim(events)
 
-    # Build metadata vectors per CGM timestamp
+    # Build metadata vectors per window
     # Extract metadata once from the record (same for all timesteps, or can be time-varying)
     metadata_vec = extract_metadata(metadata_dict, metadata_dim=METADATA_DIM)
     metadata_long = metadata_vec.unsqueeze(0).repeat(M, 1)  # (M, METADATA_DIM)
 
-    # Build CGM vectors per CGM timestamp
-    # Each CGM value is expanded to CGM_DIM dimensions
-    cgm_vals = [_safe_float(v) for (_, v) in pts]  # (M,)
-    cgm_vals_tensor = torch.tensor(cgm_vals, dtype=torch.float32)  # (M,)
-    # Expand each scalar value to CGM_DIM dimensions by repeating
-    print(f"cgm_vals_tensor: {cgm_vals_tensor.shape}")
-    input("#:")
-    cgm_long = cgm_vals_tensor.unsqueeze(-1).repeat(1, CGM_DIM)  # (M, CGM_DIM)
-
-    # Initialize action_long as zeros; we'll assign meal vectors to their corresponding CGM intervals.
+    # Initialize action_long as zeros; we'll assign meal vectors to their corresponding windows.
     action_long = torch.zeros((L, act_dim), dtype=torch.float32)
 
-    # ========== Time Alignment: Meals → CGM Intervals ==========
-    # Timeline structure:
-    #   metadata: m_0 -------- m_1 -------- m_2 -------- ... -------- m_{M-1}
-    #   cgm:      c_0 -------- c_1 -------- c_2 -------- ... -------- c_{M-1}
-    #   action:        a_0          a_1          a_2        ...    a_{L-1}
-    #   pred:          p_0          p_1          p_2        ...    p_{L-1}
+    # ========== Time Alignment: Meals → CGM Windows ==========
+    # Timeline structure with sliding windows:
+    #   Window 0: [cgm_0, cgm_1, ..., cgm_{CGM_DIM-1}] -> pred: [cgm_{CGM_DIM}, ..., cgm_{CGM_DIM+pred_dim-1}]
+    #   Window 1: [cgm_1, cgm_2, ..., cgm_{CGM_DIM}]   -> pred: [cgm_{CGM_DIM+1}, ..., cgm_{CGM_DIM+pred_dim}]
+    #   ...
+    #   Window i: [cgm_i, cgm_{i+1}, ..., cgm_{i+CGM_DIM-1}] -> pred: [cgm_{i+CGM_DIM}, ..., cgm_{i+CGM_DIM+pred_dim-1}]
     #
-    # Each action a_i represents what happened during interval [cgm_i, cgm_{i+1}).
-    # For each CGM interval i, we find all meals in [cgm_i, cgm_{i+1}) and use the LAST one.
+    # Each window i spans from cgm_times[i] to cgm_times[i+CGM_DIM-1]
+    # The action a_i represents what happened during the window period [cgm_times[i], cgm_times[i+CGM_DIM-1]]
+    # For each window, we find all meals in [cgm_times[i], cgm_times[i+CGM_DIM-1]) and use the LAST one.
     #
-    # Strategy: For each CGM interval, find the last meal event that falls within it.
+    # Strategy: For each window, find the last meal event that falls within the window period.
     if events:
-        cgm_times = [t for (t, _) in pts]
-        # For each CGM interval [cgm_i, cgm_{i+1}), find the last meal event within it
+        # For each window i, find meals in [cgm_times[i], cgm_times[i+CGM_DIM-1]]
         for i in range(L):
-            interval_start = cgm_times[i]
-            interval_end = cgm_times[i + 1]
+            window_start = cgm_times[i]
+            window_end = cgm_times[i + CGM_DIM - 1]
             
-            # Find all events in this interval
-            events_in_interval = []
+            # Find all events in this window period
+            events_in_window = []
             for ev in events:
-                if interval_start <= ev.ts < interval_end:
-                    events_in_interval.append(ev)
+                if window_start <= ev.ts <= window_end:
+                    events_in_window.append(ev)
             
-            # If there are events in this interval, use the last one (most recent)
-            if events_in_interval:
-                last_event = events_in_interval[-1]  # Last event in the interval
+            # If there are events in this window, use the last one (most recent)
+            if events_in_window:
+                last_event = events_in_window[-1]  # Last event in the window
                 v = last_event.vec
                 if v.numel() < act_dim:
                     # Should not happen if action_vector_from_meal always returns ACTION_DIM
                     tmp = torch.zeros((act_dim,), dtype=torch.float32)
                     tmp[: v.numel()] = v
                     v = tmp
-                # Assign the last meal vector to this CGM interval
+                # Assign the last meal vector to this window
                 action_long[i] = v.to(dtype=torch.float32)
 
     # ========== Prediction Target: Future CGM Values ==========
-    # pred_i = [cgm_{i+1}, cgm_{i+2}, ..., cgm_{i+pred_dim}]
+    # For window i (which contains cgm_vals[i:i+CGM_DIM]), 
+    # pred_i = [cgm_vals[i+CGM_DIM], cgm_vals[i+CGM_DIM+1], ..., cgm_vals[i+CGM_DIM+pred_dim-1]]
     # This is the target for world model prediction.
     pred_long = torch.full((L, pred_dim), PRED_PAD_VALUE, dtype=torch.float32)
     for i in range(L):
         for j in range(pred_dim):
-            idx = i + 1 + j  # cgm_{i+1+j}
+            idx = i + CGM_DIM + j  # cgm_vals[i+CGM_DIM+j]
             if idx < len(cgm_vals):
                 cgm_val = cgm_vals[idx]
                 # Ensure value is finite
@@ -648,10 +664,10 @@ def chunk_long_trajectory_with_metadata_cgm(
     - pred:     (N, T, pred_dim) float32, with pred[:,0]=NaN placeholder
 
     Where:
-    - M = number of timesteps in the long trajectory
-    - L = M - 1 = number of transitions
-    - chunk_transitions = K (transitions per chunk)
-    - T = K + 1 (time steps per chunk)
+    - M = number of windows in the long trajectory (each window is a sliding window of CGM_DIM values)
+    - L = M = number of windows (each window corresponds to one prediction)
+    - chunk_transitions = K (windows per chunk)
+    - T = K + 1 (time steps per chunk, including placeholder at index 0)
     - N = number of chunks
     """
     if stride is None:
@@ -681,15 +697,15 @@ def chunk_long_trajectory_with_metadata_cgm(
     
     if M != M_cgm:
         raise ValueError(f"metadata length M={M} must match cgm length M={M_cgm}")
-    if M != L + 1:
-        raise ValueError(f"Expected metadata/cgm length M to match action length L+1: M={M}, L={L}")
+    if M != L:
+        raise ValueError(f"Expected metadata/cgm length M to match action length L (each window has one action and one prediction): M={M}, L={L}")
     if pred_long.shape[0] != L:
         raise ValueError(f"Expected pred length L to match action length L: pred={pred_long.shape[0]}, action={L}")
     pred_dim = pred_long.shape[1]
 
     K = chunk_transitions
     if L < K:
-        raise ValueError(f"Long trajectory has only L={L} transitions, but chunk_transitions={K}.")
+        raise ValueError(f"Long trajectory has only L={L} windows, but chunk_transitions={K}.")
 
     # Number of chunks such that s+K <= L
     num_chunks = 1 + (L - K) // stride
