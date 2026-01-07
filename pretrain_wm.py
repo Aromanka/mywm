@@ -180,7 +180,7 @@ def train_world_model(
     print("Adding episodes to buffer...")
     from tensordict import TensorDict
     
-    for i in range(N):
+    for i in range(NT):
         # pred[i] is (T, pred_dim), always 2D
         td = TensorDict(
             {
@@ -189,7 +189,7 @@ def train_world_model(
                 "action": action[i],
                 "pred": pred[i],  # (T, pred_dim)
             },
-            batch_size=[T],
+            batch_size=[NT],
         )
         buffer.add(td)
     
