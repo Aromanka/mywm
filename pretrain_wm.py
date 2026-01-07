@@ -146,17 +146,21 @@ def train_world_model(
     
     # Load dataset
     dataset = load_dataset(dataset_path)
-    metadata = dataset["metadata"].reshape(-1, dataset["metadata"].shape[-1])  # (N*T, metadata_dim)
-    cgm = dataset["cgm"].reshape(-1, dataset["cgm"].shape[-1])  # (N*T, cgm_dim)
-    action = dataset["action"].reshape(-1, dataset["action"].shape[-1])  # (N*T, act_dim)
-    pred = dataset["pred"].reshape(-1, dataset["pred"].shape[-1])  # (N*T, pred_dim)
+    # metadata = dataset["metadata"].reshape(-1, dataset["metadata"].shape[-1])  # (N*T, metadata_dim)
+    # cgm = dataset["cgm"].reshape(-1, dataset["cgm"].shape[-1])  # (N*T, cgm_dim)
+    # action = dataset["action"].reshape(-1, dataset["action"].shape[-1])  # (N*T, act_dim)
+    # pred = dataset["pred"].reshape(-1, dataset["pred"].shape[-1])  # (N*T, pred_dim)
+    metadata = dataset["metadata"]  # (N*T, metadata_dim)
+    cgm = dataset["cgm"]  # (N*T, cgm_dim)
+    action = dataset["action"]  # (N*T, act_dim)
+    pred = dataset["pred"]  # (N*T, pred_dim)
     
     # Infer dimensions
-    NT, metadata_dim = metadata.shape
-    NT, cgm_dim = cgm.shape
-    _, act_dim = action.shape
-    # pred is always 3D: (N, T, pred_dim)
-    pred_dim = pred.shape[-1]
+    N, T, metadata_dim = metadata.shape
+    N, T, cgm_dim = cgm.shape
+    _, _, act_dim = action.shape
+    # pred is always 4D: (N, T, pred_dim, 1)
+    pred_dim = pred.shape[-2]
     # print(f"Dataset: {N} episodes, {T} timesteps per episode")
     print(f"metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, act_dim={act_dim}, pred_dim={pred_dim}")
     
@@ -170,7 +174,7 @@ def train_world_model(
     
     # Create buffer
     buffer = Buffer(
-        buffer_size=min(1_000_000, NT),
+        buffer_size=min(1_000_000, N * T),
         batch_size=batch_size,
         horizon=horizon,
         device=device,
@@ -180,7 +184,7 @@ def train_world_model(
     print("Adding episodes to buffer...")
     from tensordict import TensorDict
     
-    for i in range(NT):
+    for i in range(N):
         # pred[i] is (T, pred_dim), always 2D
         td = TensorDict(
             {
@@ -189,7 +193,7 @@ def train_world_model(
                 "action": action[i],
                 "pred": pred[i],  # (T, pred_dim)
             },
-            batch_size=[NT],
+            batch_size=[T],
         )
         buffer.add(td)
     
