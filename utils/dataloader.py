@@ -109,8 +109,16 @@ class Dataset_CGM(Dataset):
 
 
 class Dataset_WM(Dataset):
-    def __init__(self, data_path, mode='finetune', batch_size=32, 
-                 cgm_len=None, pred_len=None, scale=True):
+    def __init__(
+        self,
+        data_path,
+        mode='finetune',
+        batch_size=32,
+        cgm_len=None,
+        pred_len=None,
+        scale=True,
+        horizon=1,
+    ):
         """
         Dataset for World Model training/finetuning.
         
@@ -121,21 +129,17 @@ class Dataset_WM(Dataset):
             cgm_len: Length of CGM sequence (cgm_dim from dataset)
             pred_len: Length of prediction target (extracted from pred_total_dim)
             scale: Whether to apply CGMDataScaler to CGM and pred
+            horizon: Number of transitions to include (returns horizon+1 timesteps)
         """
         self.data_path = data_path
         self.mode = mode
         self.batch_size = batch_size
         self.scale = scale
+        self.horizon = horizon
         
         assert mode in ['pretrain', 'finetune'], f"mode must be 'pretrain' or 'finetune', got {mode}"
         
-        if mode == 'pretrain':
-            # Pretrain mode: leave empty for now
-            self.data_length = 0
-            print(f"[WM Dataset] Pretrain mode initialized (empty)")
-            return
-        
-        # Finetune mode: load and process data
+        # Load and process data
         self.__read_data__(cgm_len, pred_len)
     
     def __read_data__(self, cgm_len=None, pred_len=None):
@@ -148,7 +152,9 @@ class Dataset_WM(Dataset):
         
         # Handle TensorDict or dict format
         if hasattr(dataset, 'keys'):
+            metadata = dataset['metadata']  # (N, T, metadata_dim)
             cgm = dataset['cgm']  # (N, T, cgm_dim, 1)
+            action = dataset['action']  # (N, T, act_dim)
             pred = dataset['pred']  # (N, T, pred_total_dim, 1)
         else:
             raise ValueError(f"Unexpected dataset format: {type(dataset)}")
@@ -164,72 +170,95 @@ class Dataset_WM(Dataset):
         if pred_len is None:
             # pred_total_dim = label_len + pred_dim
             # We want pred_dim (future predictions only, excluding overlapping label_len)
-            # If we can't infer label_len, use pred_total_dim as fallback
-            # A reasonable heuristic: if pred_total_dim > cgm_dim, assume label_len = cgm_dim
-            # Otherwise, use all pred_total_dim as pred_len
-            if pred_total_dim > cgm_dim:
-                # Likely: pred_total_dim = label_len + pred_dim, where label_len might be cgm_dim
-                # So pred_dim = pred_total_dim - cgm_dim
-                pred_len = pred_total_dim - cgm_dim
-                if pred_len <= 0:
-                    pred_len = pred_total_dim  # Fallback
-            else:
+            # Strategy: pred[:, :, -pred_len:, :] should extract only future predictions
+            # Try common label_len values to infer pred_dim = pred_total_dim - label_len
+            # Common label_len values: 24, 48, 96, cgm_dim (or fractions of cgm_dim), then 0 as fallback
+            # Prefer non-zero label_len values first (more realistic)
+            candidate_label_lens = [24, 48, 96, cgm_dim // 4, cgm_dim // 2, cgm_dim, 0]
+            best_pred_len = None
+            best_label_len = None
+            # Try to find a reasonable pred_len (pred_dim) that is positive and makes sense
+            # Prefer smaller pred_len values (more realistic, as pred_dim is usually smaller than label_len + pred_dim)
+            for candidate_label_len in candidate_label_lens:
+                candidate_pred_len = pred_total_dim - candidate_label_len
+                if candidate_pred_len > 0 and candidate_pred_len <= pred_total_dim:
+                    # Prefer smaller pred_len (more realistic)
+                    if best_pred_len is None or candidate_pred_len < best_pred_len:
+                        best_pred_len = candidate_pred_len
+                        best_label_len = candidate_label_len
+            if best_pred_len is None:
+                # Fallback: assume label_len = 0, so pred_len = pred_total_dim
                 pred_len = pred_total_dim
+                print(f"[WM Dataset] Inferred pred_len={pred_len} from pred_total_dim={pred_total_dim} (assuming label_len=0)")
+            else:
+                pred_len = best_pred_len
+                print(f"[WM Dataset] Inferred pred_len={pred_len} from pred_total_dim={pred_total_dim} (assuming label_len={best_label_len})")
         
         self.cgm_len = cgm_len
         self.pred_len = pred_len
         
-        # Flatten N and T: (N*T, cgm_dim, 1) and (N*T, pred_total_dim, 1)
-        cgm_flat = cgm.reshape(N * T, cgm_dim, 1)  # (N*T, cgm_dim, 1)
-        pred_flat = pred.reshape(N * T, pred_total_dim, 1)  # (N*T, pred_total_dim, 1)
-        
-        # For pred, extract only the last pred_len time steps
-        # pred_flat: (N*T, pred_total_dim, 1) -> (N*T, pred_len, 1)
-        if pred_total_dim >= pred_len:
-            pred_flat = pred_flat[:, -pred_len:, :]  # Take last pred_len steps
-        else:
-            # If pred_total_dim < pred_len, pad with zeros or use all available
-            print(f"[WM Dataset] Warning: pred_total_dim ({pred_total_dim}) < pred_len ({pred_len}), using all available")
-            pred_flat = pred_flat  # Use all available
-        
-        # For cgm, extract only the first cgm_len time steps if needed
+        # Slice or pad cgm to desired length
         if cgm_dim > cgm_len:
-            cgm_flat = cgm_flat[:, :cgm_len, :]
+            cgm = cgm[:, :, :cgm_len, :]
         elif cgm_dim < cgm_len:
-            # Pad with zeros if needed
             pad_size = cgm_len - cgm_dim
-            cgm_flat = torch.cat([cgm_flat, torch.zeros(N * T, pad_size, 1)], dim=1)
+            pad_tensor = torch.zeros(N, T, pad_size, 1)
+            cgm = torch.cat([cgm, pad_tensor], dim=2)
         
-        # Apply scaling if needed
+        # Slice pred to last pred_len
+        if pred_total_dim >= pred_len:
+            pred = pred[:, :, -pred_len:, :]
+        else:
+            print(f"[WM Dataset] Warning: pred_total_dim ({pred_total_dim}) < pred_len ({pred_len}), using all available")
+        
+        # Apply scaling to cgm and pred only
         if self.scale:
             self.scaler = CGMDataScaler()
+            cgm_np = cgm.numpy().reshape(-1, 1)
+            cgm_scaled = self.scaler.transform(cgm_np).reshape(N, T, cgm_len, 1)
+            cgm = torch.from_numpy(cgm_scaled)
             
-            # Scale CGM: reshape to (N*T*cgm_len, 1) for scaler, then reshape back
-            cgm_np = cgm_flat.numpy().reshape(-1, 1)  # (N*T*cgm_len, 1)
-            cgm_scaled = self.scaler.transform(cgm_np)  # (N*T*cgm_len, 1)
-            cgm_flat = torch.from_numpy(cgm_scaled).reshape(N * T, cgm_len, 1)
-            
-            # Scale pred: reshape to (N*T*pred_len, 1) for scaler, then reshape back
-            pred_np = pred_flat.numpy().reshape(-1, 1)  # (N*T*pred_len, 1)
-            pred_scaled = self.scaler.transform(pred_np)  # (N*T*pred_len, 1)
-            pred_flat = torch.from_numpy(pred_scaled).reshape(N * T, pred_len, 1)
+            pred_np = pred.numpy().reshape(-1, 1)
+            pred_scaled = self.scaler.transform(pred_np).reshape(N, T, pred_len, 1)
+            pred = torch.from_numpy(pred_scaled)
         else:
             self.scaler = None
         
-        self.cgm_data = cgm_flat  # (N*T, cgm_len, 1)
-        self.pred_data = pred_flat  # (N*T, pred_len, 1)
-        self.data_length = N * T
+        self.metadata = metadata  # (N, T, metadata_dim)
+        self.cgm = cgm  # (N, T, cgm_len, 1)
+        self.action = action  # (N, T, act_dim)
+        self.pred = pred  # (N, T, pred_len, 1)
+        self.N = N
+        self.T = T
+        self.cgm_len = cgm_len
+        self.pred_len = pred_len
         
-        print(f"[WM Dataset] Data prepared - cgm: {self.cgm_data.shape}, pred: {self.pred_data.shape}")
-        print(f"[WM Dataset] Total samples: {self.data_length}, batch_size: {self.batch_size}")
-        # Calculate number of batches
-        num_batches = (self.data_length + self.batch_size - 1) // self.batch_size
-        print(f"[WM Dataset] Number of batches: {num_batches}")
+        if self.mode == 'pretrain':
+            # Flatten N and T for pretrain usage
+            cgm_flat = self.cgm.reshape(N * T, cgm_len, 1)  # (N*T, cgm_len, 1)
+            pred_flat = self.pred.reshape(N * T, pred_len, 1)  # (N*T, pred_len, 1)
+            self.cgm_data = cgm_flat
+            self.pred_data = pred_flat
+            self.data_length = N * T
+            
+            print(f"[WM Dataset] Pretrain prepared - cgm: {self.cgm_data.shape}, pred: {self.pred_data.shape}")
+            num_batches = (self.data_length + self.batch_size - 1) // self.batch_size
+            print(f"[WM Dataset] Number of batches: {num_batches}")
+        else:
+            # Finetune: sliding window of length horizon+1 along T
+            self.window = self.horizon + 1
+            if self.window > self.T:
+                raise ValueError(f"horizon+1 ({self.window}) cannot exceed sequence length T={self.T}")
+            self.segments_per_episode = self.T - self.window + 1
+            self.data_length = self.N * self.segments_per_episode
+            
+            print(f"[WM Dataset] Finetune prepared - cgm: {self.cgm.shape}, pred: {self.pred.shape}")
+            print(f"[WM Dataset] segments_per_episode={self.segments_per_episode}, total samples={self.data_length}")
+            num_batches = (self.data_length + self.batch_size - 1) // self.batch_size
+            print(f"[WM Dataset] Number of batches: {num_batches}")
     
     def __len__(self):
         """Return number of batches."""
-        if self.mode == 'pretrain':
-            return 0
         # Number of batches = ceil(data_length / batch_size)
         return (self.data_length + self.batch_size - 1) // self.batch_size
     
@@ -241,21 +270,43 @@ class Dataset_WM(Dataset):
             index: Batch index
             
         Returns:
-            cgm_batch: (batch_size, cgm_len, 1)
-            pred_batch: (batch_size, pred_len, 1)
+            metadata_batch: (batch, window, metadata_dim)
+            cgm_batch: (batch, window, cgm_len, 1)
+            action_batch: (batch, window, act_dim)
+            pred_batch: (batch, window, pred_len, 1)
         """
         if self.mode == 'pretrain':
-            raise NotImplementedError("Pretrain mode not implemented yet")
+            # Calculate start and end indices for this batch
+            start_idx = index * self.batch_size
+            end_idx = min(start_idx + self.batch_size, self.data_length)
+            
+            cgm_batch = self.cgm_data[start_idx:end_idx]  # (batch, cgm_len, 1)
+            pred_batch = self.pred_data[start_idx:end_idx]  # (batch, pred_len, 1)
+            return cgm_batch, pred_batch
         
-        # Calculate start and end indices for this batch
+        # Finetune mode
         start_idx = index * self.batch_size
         end_idx = min(start_idx + self.batch_size, self.data_length)
         
-        # Get batch
-        cgm_batch = self.cgm_data[start_idx:end_idx]  # (actual_batch_size, cgm_len, 1)
-        pred_batch = self.pred_data[start_idx:end_idx]  # (actual_batch_size, pred_len, 1)
+        metadata_list = []
+        cgm_list = []
+        action_list = []
+        pred_list = []
         
-        # If the last batch is smaller, we could pad it, but for now just return as is
-        # The DataLoader will handle batching properly
+        for flat_idx in range(start_idx, end_idx):
+            ep_idx = flat_idx // self.segments_per_episode
+            seg_idx = flat_idx % self.segments_per_episode
+            s = seg_idx
+            e = seg_idx + self.window  # exclusive
+            
+            metadata_list.append(self.metadata[ep_idx, s:e])  # (window, metadata_dim)
+            cgm_list.append(self.cgm[ep_idx, s:e])  # (window, cgm_len, 1)
+            action_list.append(self.action[ep_idx, s:e])  # (window, act_dim)
+            pred_list.append(self.pred[ep_idx, s:e])  # (window, pred_len, 1)
         
-        return cgm_batch, pred_batch
+        metadata_batch = torch.stack(metadata_list, dim=0)
+        cgm_batch = torch.stack(cgm_list, dim=0)
+        action_batch = torch.stack(action_list, dim=0)
+        pred_batch = torch.stack(pred_list, dim=0)
+        
+        return metadata_batch, cgm_batch, action_batch, pred_batch

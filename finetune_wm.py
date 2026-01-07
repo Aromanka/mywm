@@ -26,14 +26,12 @@ from torch.nn.utils.clip_grad import clip_grad_norm_
 # Add parent directory to path to import PWM utilities
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-# Import PWM utilities (these are shared)
-from pwm.utils.buffer import Buffer
-from pwm.utils.running_mean_std import RunningMeanStd
-
 # Import mywm modules
 from mywm.world_model import WorldModel
 from mywm.model_utils import Ensemble
 from mywm.utils.tools import transfer_weights
+from utils.dataloader import Dataset_WM
+from torch.utils.data import DataLoader
 
 
 def load_dataset(path: str):
@@ -50,11 +48,10 @@ def create_world_model(
     metadata_dim: int,
     cgm_dim: int,
     action_dim: int,
-    predict_dim: int,
     device: str = "cuda",
 ) -> WorldModel:
     """Create world model using mywm.world_model.WorldModel."""
-    print(f"Creating WorldModel: metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, action_dim={action_dim}, predict_dim={predict_dim}")
+    print(f"Creating WorldModel: metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, action_dim={action_dim}")
     if ts_args.task_name != "finetune":
         raise ValueError(f"ts_args.task_name must be 'finetune', but got {ts_args.task_name}")
     else:
@@ -63,7 +60,6 @@ def create_world_model(
     wm = WorldModel(
         metadata_dim=metadata_dim,
         cgm_dim=cgm_dim,
-        predict_dim=predict_dim,
         action_dim=action_dim,
         ts_args=ts_args,
     ).to(device)
@@ -158,8 +154,6 @@ def train_world_model(
     save_interval: int = 100,
     scheduler_gamma: float = 1.0,
     scheduler_step_size: int = 1,
-    setting: str = "",
-    load_checkpoints: str = None,
 ):
     """Train world model on preprocessed dataset."""
     
@@ -168,20 +162,20 @@ def train_world_model(
     device = torch.device(device if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
     
-    # Load dataset
-    dataset = load_dataset(dataset_path)
-    metadata = dataset["metadata"]  # (N, T, metadata_dim)
-    cgm = dataset["cgm"]  # (N, T, cgm_dim)
-    action = dataset["action"]  # (N, T, act_dim)
-    pred = dataset["pred"]  # (N, T, pred_dim)
-    
-    # Infer dimensions
-    N, T, metadata_dim = metadata.shape
-    N, T, cgm_dim = cgm.shape
-    _, _, act_dim = action.shape
-    # pred is always 3D: (N, T, pred_dim)
-    pred_dim = pred.shape[-1]
-    print(f"Dataset: {N} episodes, {T} timesteps per episode")
+    # Create dataset for finetune
+    print("Creating Dataset_WM (finetune mode)...")
+    train_dataset = Dataset_WM(
+        data_path=dataset_path,
+        mode='finetune',
+        batch_size=batch_size,
+        horizon=horizon,
+        scale=True,
+    )
+    # Infer dimensions from dataset
+    metadata_dim = train_dataset.metadata.shape[-1]
+    cgm_dim = train_dataset.cgm.shape[2]
+    act_dim = train_dataset.action.shape[-1]
+    pred_dim = train_dataset.pred.shape[-2]
     print(f"metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, act_dim={act_dim}, pred_dim={pred_dim}")
     
     # Create world model
@@ -189,56 +183,27 @@ def train_world_model(
         metadata_dim=metadata_dim,
         cgm_dim=cgm_dim,
         action_dim=act_dim,
-        predict_dim=pred_dim,
         ts_args=ts_args,
         device=device,
     )
     
-    # Load pretrain weights if specified
-    if load_checkpoints is not None and os.path.exists(load_checkpoints):
-        print(f"Loading pretrain weights from: {load_checkpoints}")
-        wm = transfer_weights(load_checkpoints, wm, exclude_head=True, device=device)
+    default_pretrain_path = "./outputs/pretrain_checkpoints/ckpt_best.pth"
+    if os.path.exists(default_pretrain_path):
+        print(f"Loading pretrain weights from default path: {default_pretrain_path}")
+        wm = transfer_weights(default_pretrain_path, wm, exclude_head=True, device=device)
         print("Pretrain weights loaded successfully!")
-    elif load_checkpoints is not None:
-        print(f"Warning: Pretrain checkpoint path does not exist: {load_checkpoints}")
-        print("Continuing training without pretrain weights...")
     else:
-        # Try default path: ./outputs/pretrain_checkpoints/ckpt_best.pth
-        default_pretrain_path = "./outputs/pretrain_checkpoints/ckpt_best.pth"
-        if os.path.exists(default_pretrain_path):
-            print(f"Loading pretrain weights from default path: {default_pretrain_path}")
-            wm = transfer_weights(default_pretrain_path, wm, exclude_head=True, device=device)
-            print("Pretrain weights loaded successfully!")
-        else:
-            print(f"Default pretrain checkpoint not found at: {default_pretrain_path}")
-            print("Continuing training without pretrain weights...")
+        print(f"Default pretrain checkpoint not found at: {default_pretrain_path}")
+        print("Continuing training without pretrain weights...")
     
-    # Create buffer
-    buffer = Buffer(
-        buffer_size=min(1_000_000, N * T),
-        batch_size=batch_size,
-        horizon=horizon,
-        device=device,
+    # DataLoader: Dataset_WM already batches internally, so use batch_size=1 here
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=1,
+        shuffle=True,
+        num_workers=0,
+        pin_memory=True if device.type == 'cuda' else False,
     )
-    
-    # Add all episodes to buffer
-    print("Adding episodes to buffer...")
-    from tensordict import TensorDict
-    
-    for i in range(N):
-        # pred[i] is (T, pred_dim), always 2D
-        td = TensorDict(
-            {
-                "metadata": metadata[i],
-                "cgm": cgm[i],
-                "action": action[i],
-                "pred": pred[i],  # (T, pred_dim)
-            },
-            batch_size=[T],
-        )
-        buffer.add(td)
-    
-    print(f"Buffer contains {buffer.num_eps} episodes")
     
     # Optimizer
     optimizer = torch.optim.Adam(wm.parameters(), lr=lr)
@@ -253,24 +218,36 @@ def train_world_model(
         scheduler = None
         print("Learning rate scheduler disabled (scheduler_gamma >= 1.0)")
     
-    # Optional: observation normalization
-    # Create separate normalization for metadata and cgm
-    metadata_rms = RunningMeanStd(shape=(metadata_dim,), device=device)
-    cgm_rms = RunningMeanStd(shape=(cgm_dim,), device=device)
-    metadata_rms.update(metadata.reshape(-1, metadata_dim))
-    cgm_rms.update(cgm.reshape(-1, cgm_dim))
-    
     # Training loop
     print(f"\nStarting training for {train_steps} steps...")
     print("=" * 80)
     
-    for step in range(train_steps):
-        # Sample batch
-        metadata_batch, cgm_batch, act_batch, pred_batch = buffer.sample()
+    data_iter = iter(train_loader)
+    step = 0
+    
+    while step < train_steps:
+        try:
+            batch = next(data_iter)
+        except StopIteration:
+            data_iter = iter(train_loader)
+            continue
         
-        # Normalize observations separately
-        metadata_batch = metadata_rms.normalize(metadata_batch)
-        cgm_batch = cgm_rms.normalize(cgm_batch)
+        # Dataset returns shapes:
+        # metadata: (1, batch, window, metadata_dim)
+        # cgm: (1, batch, window, cgm_len, 1)
+        # action: (1, batch, window, act_dim)
+        # pred: (1, batch, window, pred_len, 1)
+        metadata_batch, cgm_batch, act_batch, pred_batch = batch
+        metadata_batch = metadata_batch.squeeze(0)  # (batch, window, metadata_dim)
+        cgm_batch = cgm_batch.squeeze(0)  # (batch, window, cgm_len, 1)
+        act_batch = act_batch.squeeze(0)  # (batch, window, act_dim)
+        pred_batch = pred_batch.squeeze(0)  # (batch, window, pred_len, 1)
+        
+        # Permute to (window, batch, dim)
+        metadata_batch = metadata_batch.permute(1, 0, 2).to(device)  # (window, batch, metadata_dim)
+        cgm_batch = cgm_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, cgm_dim)
+        act_batch = act_batch.permute(1, 0, 2).to(device)  # (window, batch, act_dim)
+        pred_batch = pred_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, pred_len)
         
         # Forward pass
         optimizer.zero_grad()
@@ -319,8 +296,6 @@ def train_world_model(
         "world_model": wm.state_dict(),
         "optimizer": optimizer.state_dict(),
         "step": train_steps,
-        "metadata_rms": metadata_rms,
-        "cgm_rms": cgm_rms,
     }
     if scheduler is not None:
         final_dict["scheduler"] = scheduler.state_dict()
@@ -328,33 +303,6 @@ def train_world_model(
     print(f"\nTraining complete! Final model saved to: {final_path}")
     
     return wm
-
-
-
-def build_setting(args):
-    setting = "{}_{}_{}_{}_il{}_ll{}_pl{}_dm{}_df{}_nh{}_el{}_dl{}_fc{}_dp{}_hdp{}_ep{}_bs{}_lr{}_ts{}_sc{}".format(
-        args.task_name,
-        args.model,
-        args.data,
-        args.features,
-        args.input_len,
-        args.label_len,
-        args.pred_len,
-        args.d_model,
-        args.d_ff,
-        args.n_heads,
-        args.e_layers,
-        args.d_layers,
-        args.factor,
-        args.dropout,
-        args.head_dropout,
-        args.train_epochs,
-        args.batch_size,
-        args.learning_rate,
-        args.time_steps,
-        args.scheduler,
-    )
-    return setting
 
 
 def main():
@@ -381,18 +329,18 @@ def main():
     )
     parser.add_argument("--downstream_task", type=str, default="forecast", help="downstream task, options:[forecasting, classification]")
     parser.add_argument("--is_training", type=int, default=1, help="status")
-    parser.add_argument(
-        "--model_id", type=str, required=True, default="TimeDART", help="model id"
-    )
-    parser.add_argument(
-        "--model", type=str, required=True, default="TimeDART", help="model name"
-    )
-    parser.add_argument(
-        "--llm_path", type=str, default="Qwen/Qwen2.5-0.5B", help="llm model path"
-    )
-    parser.add_argument(
-        "--backbone", type=str, default="Qwen2.5-0.5B", help="backbone model name"
-    )
+    # parser.add_argument(
+    #     "--model_id", type=str, required=True, default="TimeDART", help="model id"
+    # )
+    # parser.add_argument(
+    #     "--model", type=str, required=True, default="TimeDART", help="model name"
+    # )
+    # parser.add_argument(
+    #     "--llm_path", type=str, default="Qwen/Qwen2.5-0.5B", help="llm model path"
+    # )
+    # parser.add_argument(
+    #     "--backbone", type=str, default="Qwen2.5-0.5B", help="backbone model name"
+    # )
     # data loader
     # parser.add_argument(
     #     "--data", type=str, required=True, default="ETTh1", help="dataset type"
@@ -525,9 +473,9 @@ def main():
     #     "--batch_size", type=int, default=32, help="batch size of train input data"
     # )
     parser.add_argument("--patience", type=int, default=3, help="early stopping patience")
-    # parser.add_argument(
-    #     "--learning_rate", type=float, default=0.0001, help="optimizer learning rate"
-    # )
+    parser.add_argument(
+        "--learning_rate", type=float, default=0.0001, help="optimizer learning rate"
+    )
     parser.add_argument("--des", type=str, default="test", help="exp description")
     parser.add_argument("--loss", type=str, default="MSE", help="loss function")
     parser.add_argument("--lradj", type=str, default="decay", help="adjust learning rate")
@@ -552,9 +500,9 @@ def main():
     parser.add_argument(
         "--time_steps", type=int, default=1000, help="time steps in diffusion"
     )
-    # parser.add_argument(
-    #     "--scheduler", type=str, default="cosine", help="scheduler in diffusion"
-    # )
+    parser.add_argument(
+        "--scheduler", type=str, default="cosine", help="scheduler in diffusion"
+    )
 
     parser.add_argument("--lr_decay", type=float, default=0.5, help="learning rate decay")
     parser.add_argument("--mask_ratio", type=float, default=1.0, help="mask ratio")
@@ -583,28 +531,8 @@ def main():
     print("Args in experiment:")
     print(args)
 
-    setting = build_setting(args)
     
-    # Set up pretrain checkpoint path
-    # Default to ./outputs/pretrain_checkpoints/ckpt_best.pth if not specified
-    if args.load_checkpoints is None:
-        pretrain_checkpoint_path = "./outputs/pretrain_checkpoints/ckpt_best.pth"
-    else:
-        # If load_checkpoints is specified, try to construct path
-        if os.path.exists(args.load_checkpoints):
-            pretrain_checkpoint_path = args.load_checkpoints
-        else:
-            # Try constructing path from pretrain_checkpoints, data, and transfer_checkpoints
-            constructed_path = os.path.join(
-                args.pretrain_checkpoints, args.data, args.transfer_checkpoints
-            )
-            if os.path.exists(constructed_path):
-                pretrain_checkpoint_path = constructed_path
-            else:
-                # Fall back to default
-                pretrain_checkpoint_path = "./outputs/pretrain_checkpoints/ckpt_best.pth"
-    
-    print(f"Will attempt to load pretrain weights from: {pretrain_checkpoint_path}")
+    args = parser.parse_args()
     
     train_world_model(
         ts_args=args,
@@ -619,10 +547,7 @@ def main():
         save_interval=args.save_interval,
         scheduler_gamma=args.scheduler_gamma,
         scheduler_step_size=args.scheduler_step_size,
-        setting=setting,
-        load_checkpoints=pretrain_checkpoint_path,
     )
-
 
 if __name__ == "__main__":
     main()

@@ -152,7 +152,7 @@ def train_world_model(
     print("Creating Dataset_WM...")
     train_dataset = Dataset_WM(
         data_path=dataset_path,
-        mode='finetune',
+        mode='pretrain',
         batch_size=batch_size,
         cgm_len=cgm_dim,
         pred_len=None,  # Not used in pretrain, but required for Dataset_WM
