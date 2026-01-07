@@ -103,18 +103,9 @@ def compute_wm_loss(
     
     
     def _prepare_cgm_input(x: torch.Tensor) -> torch.Tensor:
-        """Prepare input for encode method: ensure (batch_size, seq_len, num_features) shape.
-        - Single timestep: (batch_size, features) -> (batch_size, 1, features)
-        - Multiple timesteps: (horizon, batch_size, features) -> (batch_size, horizon, features)
-        """
-        if x.dim() == 2:
-            # Single timestep: (batch_size, features) -> (batch_size, 1, features)
-            return x.unsqueeze(1)
-        elif x.dim() == 3:
-            # Multiple timesteps: (horizon, batch_size, features) -> (batch_size, horizon, features)
-            # This reshapes (batch_size, horizon, seq_len) where num_features=1 to (batch_size, seq_len, num_features)
-            return x.transpose(0, 1)  # (horizon, batch_size, features) -> (batch_size, horizon, features)
-        return x
+        a, b, c = x.shape
+        x = x.reshape(a*b, c, 1)
+        return x  # (a*b, c, 1)
     
     # Compute targets: encode next observations（保持原逻辑，只编码起点和后续整体）
     with torch.no_grad():
