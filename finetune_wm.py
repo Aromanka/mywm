@@ -127,7 +127,7 @@ def compute_wm_loss(
     # Latent rollout（保持原逻辑，仅编码首步）
     # metadata_0 = _prepare_encode_input(metadata[0])
     cgm_0 = _prepare_cgm_input(cgm[0])
-    print(f"[DEBUG]: cgm_0.shape = {cgm_0.shape}")
+    # print(f"[DEBUG]: cgm_0.shape = {cgm_0.shape}")
     z = wm.encode(None, cgm_0)
     dynamics_loss = 0.0
     
@@ -146,18 +146,18 @@ def compute_wm_loss(
     for t in range(horizon):
         zs[t + 1] = wm.next(zs[t], act[t])
     
-    print(f"[DEBUG]: zs.shape = {zs.shape}")
+    # print(f"[DEBUG]: zs.shape = {zs.shape}")
     pred_hat = []
     for t in range(horizon):
         pred_hat.append(wm.predict(zs[t], act[t], batch_size)[:, -pred_len: , :].squeeze(-1))
     pred_hat = torch.stack(pred_hat, dim=0)
-    print(f"[DEBUG]: pred_hat.shape = {pred_hat.shape}")
+    # print(f"[DEBUG]: pred_hat.shape = {pred_hat.shape}")
     # [DEBUG]: pred_hat.shape = torch.Size([32, 256, 12])
 
-    print(f"[DEBUG]: pred.shape = {pred.shape}, pred_hat.shape = {pred_hat.shape}")
-    print(f"[DEBUG]: discount.shape = {discount.shape}, discount_mean = {discount.mean()}")
+    # print(f"[DEBUG]: pred.shape = {pred.shape}, pred_hat.shape = {pred_hat.shape}")
+    # print(f"[DEBUG]: discount.shape = {discount.shape}, discount_mean = {discount.mean()}")
     predict_loss = ((pred_hat - pred[1:]) ** 2 * discount).mean()
-    print(f"[DEBUG]: discount = {discount}, discount_mean = {discount.mean()}")
+    # print(f"[DEBUG]: discount = {discount}, discount_mean = {discount.mean()}")
     
     total_loss = dynamics_loss + predict_loss
     total_loss /= horizon
