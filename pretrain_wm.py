@@ -92,27 +92,6 @@ def compute_wm_loss(
     Returns:
         total_loss, diff_loss, None
     """
-    # todo: 检查累积loss
-    # obs = torch.cat([metadata, cgm], dim=-1)
-    # horizon_full, batch_size, _ = cgm.shape
-    # assert horizon_full >= 2, "Need at least horizon+1 observations"
-    # assert horizon_full == 1, "No horizon for pretraining"
-    
-    # discount = (
-    #     (gamma ** torch.arange(horizon, device=obs.device))
-    #     .view((horizon, 1, 1))
-    # )
-    
-    # Compute targets: encode next observations
-    # with torch.no_grad():
-    #     next_z = wm.encode(metadata[1:], cgm[1:])
-    
-    # Latent rollout
-    # z = wm.encode(metadata[0], cgm[0])
-    # cgm = cgm[0]
-    print(f"[Debug] batch_x.shape: {cgm.shape}")
-    print(f"[Debug] batch_x values: {cgm}")
-
     pred_cgm = wm.pretrain(cgm)
     diff_loss = torch.nn.functional.mse_loss(pred_cgm, cgm)
     
@@ -268,11 +247,12 @@ def train_world_model(
         
         # Logging
         if step % 10 == 0:
+            pred_loss_str = f"{pred_loss:.4f}" if pred_loss is not None else "N/A"
             print(
                 f"Step {step:5d}/{train_steps} | "
                 f"Loss: {loss.item():.4f} | "
                 f"Dyn: {dyn_loss:.4f} | "
-                f"Pred: {pred_loss:.4f} | "
+                f"Pred: {pred_loss_str} | "
                 f"Grad: {grad_norm_val:.2f} | "
                 f"LR: {current_lr:.2e}"
             )
