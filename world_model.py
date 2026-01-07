@@ -228,6 +228,9 @@ class WorldModel(nn.Module):
         return x
 
     def next(self, z, _):
+        # z: [bs, num_features, seq_len, d_model]
+        batch_size, num_features, seq_len, d_model = z.shape
+        z = z.reshape(batch_size * num_features, seq_len, d_model)
         return self.dynamics_head(z)  # [bs, seq_len, d_model]
 
     def predict(self, z, _):
