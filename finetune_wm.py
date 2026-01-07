@@ -277,7 +277,13 @@ def train_world_model(
             
             # Forward pass
             optimizer.zero_grad()
-            loss, dyn_loss, pred_loss = compute_wm_loss(wm, metadata_batch, cgm_batch, act_batch, pred_batch)
+            loss, dyn_loss, pred_loss = compute_wm_loss(wm,
+                metadata_batch,
+                cgm_batch,
+                act_batch,
+                pred_batch,
+                pred_len=pred_dim,
+            )
             
             # Backward pass
             loss.backward()
