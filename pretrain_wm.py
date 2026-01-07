@@ -108,7 +108,7 @@ def compute_wm_loss(
     
     # Latent rollout
     # z = wm.encode(metadata[0], cgm[0])
-    cgm = cgm[0]
+    # cgm = cgm[0]
     pred_cgm = wm.pretrain(cgm)
     diff_loss = torch.nn.functional.mse_loss(pred_cgm, cgm)
     
