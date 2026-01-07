@@ -23,7 +23,6 @@ python pretrain_wm.py \
     --head_dropout 0.1 \
     --dropout 0.2 \
     --time_steps 1000 \
-    --scheduler cosine \
     --lr_decay 0.94 \
     --learning_rate 0.0005 \
     --batch_size 64 \
