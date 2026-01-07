@@ -145,6 +145,7 @@ def compute_wm_loss(
     for t in range(horizon):
         zs[t + 1] = wm.next(zs[t], act[t])
     
+    print(f"[DEBUG]: zs.shape = {zs.shape}")
     pred_hat = wm.predict(zs[:-1], act)
     
     # Ensure pred_dim matches between pred and pred_hat
