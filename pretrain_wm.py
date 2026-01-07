@@ -93,9 +93,9 @@ def compute_wm_loss(
     """
     # todo: 检查累积loss
     # obs = torch.cat([metadata, cgm], dim=-1)
-    horizon_full, batch_size, _ = cgm.shape
+    # horizon_full, batch_size, _ = cgm.shape
     # assert horizon_full >= 2, "Need at least horizon+1 observations"
-    assert horizon_full == 1, "No horizon for pretraining"
+    # assert horizon_full == 1, "No horizon for pretraining"
     
     # discount = (
     #     (gamma ** torch.arange(horizon, device=obs.device))
@@ -108,6 +108,7 @@ def compute_wm_loss(
     
     # Latent rollout
     # z = wm.encode(metadata[0], cgm[0])
+    cgm = cgm[0]
     pred_cgm = wm.pretrain(cgm)
     diff_loss = torch.nn.functional.mse_loss(pred_cgm, cgm)
     
