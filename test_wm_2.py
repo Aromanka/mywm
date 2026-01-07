@@ -551,8 +551,8 @@ def main():
         
         # Also denormalize ground truth for fair comparison and visualization
         pred_gt_np = pred_gt.cpu().numpy().reshape(-1, 1)  # (pred_dim, 1)
-        pred_gt_denorm = scaler.inverse_transform(pred_gt_np)  # (pred_dim, 1)
-        pred_gt_denorm = torch.from_numpy(pred_gt_denorm).squeeze(-1)  # (pred_dim,)
+        # pred_gt_denorm = scaler.inverse_transform(pred_gt_np)  # (pred_dim, 1)
+        pred_gt_denorm = torch.from_numpy(pred_gt_np).squeeze(-1)  # (pred_dim,)
         
         # Debug: Output inference results dimensions
         print(f"  [DEBUG] Inference results dimensions:")
@@ -579,8 +579,8 @@ def main():
         
         # Denormalize CGM past for visualization (dataset is already normalized)
         cgm_past_np = cgm_past.cpu().numpy().reshape(-1, 1)  # (cgm_dim, 1)
-        cgm_past_denorm = scaler.inverse_transform(cgm_past_np)  # (cgm_dim, 1)
-        cgm_past_denorm = torch.from_numpy(cgm_past_denorm).squeeze(-1)  # (cgm_dim,)
+        # cgm_past_denorm = scaler.inverse_transform(cgm_past_np)  # (cgm_dim, 1)
+        cgm_past_denorm = torch.from_numpy(cgm_past_np).squeeze(-1)  # (cgm_dim,)
         
         # Visualize with denormalized values (original scale)
         save_path = os.path.join(args.output_dir, f"episode_{episode_idx}_prediction.png")
