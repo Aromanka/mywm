@@ -313,9 +313,8 @@ def train_world_model(
             grad_norm_val = clip_grad_norm_(wm.parameters(), grad_norm)
             optimizer.step()
             
-            # Update learning rate
+            # Get current learning rate (scheduler will be updated at end of epoch)
             if scheduler is not None:
-                scheduler.step()
                 current_lr = optimizer.param_groups[0]['lr']
             else:
                 current_lr = lr
@@ -337,6 +336,12 @@ def train_world_model(
                     f"Grad: {grad_norm_val:.2f} | "
                     f"LR: {current_lr:.2e}"
                 )
+        
+        # Update learning rate scheduler at end of epoch (not per batch!)
+        if scheduler is not None:
+            scheduler.step()
+            current_lr = optimizer.param_groups[0]['lr']
+            print(f"Epoch {epoch+1} completed - Learning rate updated to: {current_lr:.2e}")
         
         # Epoch summary
         avg_epoch_loss = epoch_loss / num_batches_in_epoch
