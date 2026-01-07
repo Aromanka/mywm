@@ -116,7 +116,7 @@ def compute_wm_loss(
     with torch.no_grad():
         metadata_next = _prepare_encode_input(metadata[1:])
         cgm_next = _prepare_encode_input(cgm[1:])
-        # print(f"[DEBUG]: metadata_next.shape = {metadata_next.shape}, cgm_next.shape = {cgm_next.shape}")
+        print(f"[DEBUG]: metadata_next.shape = {metadata_next.shape}, cgm_next.shape = {cgm_next.shape}")
         next_z = wm.encode(metadata_next, cgm_next)
     
     # Latent rollout（保持原逻辑，仅编码首步）
