@@ -121,6 +121,7 @@ def compute_wm_loss(
         for metadata_i, cgm_i in zip(metadata[1:], cgm[1:]):
             metadata_i = _prepare_encode_input(metadata_i)
             cgm_i = _prepare_encode_input(cgm_i)
+            print(f"[DEBUG]: metadata_i.shape = {metadata_i.shape}, cgm_i.shape = {cgm_i.shape}")
             next_z.append(wm.encode(metadata_i, cgm_i))
         next_z = torch.stack(next_z, dim=0)
         print(f"[DEBUG]: next_z.shape = {next_z.shape}")
