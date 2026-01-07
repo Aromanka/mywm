@@ -315,30 +315,30 @@ def train_world_model(
     return wm
 
 
-def build_setting(args):
-    setting = "{}_{}_{}_{}_il{}_ll{}_pl{}_dm{}_df{}_nh{}_el{}_dl{}_fc{}_dp{}_hdp{}_ep{}_bs{}_lr{}_ts{}_sc{}".format(
-        args.task_name,
-        args.model,
-        args.data,
-        args.features,
-        args.input_len,
-        args.label_len,
-        args.pred_len,
-        args.d_model,
-        args.d_ff,
-        args.n_heads,
-        args.e_layers,
-        args.d_layers,
-        args.factor,
-        args.dropout,
-        args.head_dropout,
-        args.train_epochs,
-        args.batch_size,
-        args.learning_rate,
-        args.time_steps,
-        args.scheduler,
-    )
-    return setting
+# def build_setting(args):
+#     setting = "{}_{}_{}_{}_il{}_ll{}_pl{}_dm{}_df{}_nh{}_el{}_dl{}_fc{}_dp{}_hdp{}_ep{}_bs{}_lr{}_ts{}_sc{}".format(
+#         args.task_name,
+#         args.model,
+#         args.data,
+#         args.features,
+#         args.input_len,
+#         args.label_len,
+#         args.pred_len,
+#         args.d_model,
+#         args.d_ff,
+#         args.n_heads,
+#         args.e_layers,
+#         args.d_layers,
+#         args.factor,
+#         args.dropout,
+#         args.head_dropout,
+#         args.train_epochs,
+#         args.batch_size,
+#         args.learning_rate,
+#         args.time_steps,
+#         args.scheduler,
+#     )
+#     return setting
 
 
 def main():
@@ -509,9 +509,9 @@ def main():
     #     "--batch_size", type=int, default=32, help="batch size of train input data"
     # )
     parser.add_argument("--patience", type=int, default=3, help="early stopping patience")
-    # parser.add_argument(
-    #     "--learning_rate", type=float, default=0.0001, help="optimizer learning rate"
-    # )
+    parser.add_argument(
+        "--learning_rate", type=float, default=0.0001, help="optimizer learning rate"
+    )
     parser.add_argument("--des", type=str, default="test", help="exp description")
     parser.add_argument("--loss", type=str, default="MSE", help="loss function")
     parser.add_argument("--lradj", type=str, default="decay", help="adjust learning rate")

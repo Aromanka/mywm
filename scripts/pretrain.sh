@@ -25,8 +25,6 @@ python pretrain_wm.py \
     --time_steps 1000 \
     --lr_decay 0.94 \
     --learning_rate 0.0005 \
-    --batch_size 64 \
-    --train_epochs 1 \
     --use_norm 0 \
     --gpu 0
 
