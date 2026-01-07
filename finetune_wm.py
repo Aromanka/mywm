@@ -126,6 +126,7 @@ def compute_wm_loss(
     # Latent rollout（保持原逻辑，仅编码首步）
     # metadata_0 = _prepare_encode_input(metadata[0])
     cgm_0 = _prepare_cgm_input(cgm[0])
+    print(f"[DEBUG]: cgm_0.shape = {cgm_0.shape}")
     z = wm.encode(None, cgm_0)
     dynamics_loss = 0.0
     
