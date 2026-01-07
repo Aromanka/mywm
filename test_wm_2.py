@@ -41,6 +41,19 @@ except ImportError:
     # Fallback: try importing as module
     from mywm.world_model import WorldModel
 
+# Import data scaler for normalization
+try:
+    from utils.tools import CGMDataScaler
+except ImportError:
+    # Fallback: try importing from current directory
+    try:
+        sys.path.insert(0, str(Path(__file__).parent))
+        from utils.tools import CGMDataScaler
+    except ImportError:
+        # Last fallback: try from parent directory
+        sys.path.insert(0, str(Path(__file__).parent.parent))
+        from utils.tools import CGMDataScaler
+
 
 def load_dataset(path: str):
     """Load preprocessed dataset."""
@@ -466,6 +479,10 @@ def main():
     # Use pred_len from ts_args
     pred_len = ts_args.pred_len
     
+    # Initialize data scaler for normalization (same as training)
+    scaler = CGMDataScaler()
+    print("Initialized CGMDataScaler for data normalization")
+    
     # Sample random episodes
     num_samples = min(args.num_samples, N)
     sample_indices = torch.randperm(N)[:num_samples].tolist()
@@ -492,11 +509,12 @@ def main():
         # - pred[1] is ground truth prediction for next pred_dim time steps
         
         # Get past CGM values: cgm[1] already contains past cgm_dim time steps
-        cgm_past = cgm_ep[t]  # (cgm_dim,)
+        # Note: Dataset data is already normalized if scale=True was used during training
+        cgm_past = cgm_ep[t]  # (cgm_dim,) - already normalized
         
         # Get current action
         action_curr = action_ep[t]  # (action_dim,)
-        pred_gt = pred_ep[t]  # (pred_dim,)
+        pred_gt = pred_ep[t]  # (pred_dim,) - already normalized
         
         # Debug output
         print(f"  [DEBUG] Data dimensions:")
@@ -504,9 +522,9 @@ def main():
         print(f"    action_curr: {action_curr.shape}")
         print(f"    pred_gt: {pred_gt.shape}")
         
-        # Perform inference
+        # Perform inference with normalized input (dataset is already normalized)
         with torch.no_grad():
-            pred_pred, zs = predict_with_world_model(
+            pred_pred_scaled, zs = predict_with_world_model(
                 wm=wm,
                 cgm=cgm_past,
                 action=action_curr,
@@ -515,12 +533,33 @@ def main():
                 batch_size=1,
             )
         
+        # Denormalize prediction output (inverse transform)
+        # pred_pred_scaled: (horizon, pred_len) or (pred_len,)
+        if pred_pred_scaled.ndim == 1:
+            pred_pred_scaled = pred_pred_scaled.unsqueeze(0)  # (1, pred_len)
+        
+        # Denormalize each horizon step
+        pred_pred_list = []
+        for h in range(pred_pred_scaled.shape[0]):
+            pred_h_scaled = pred_pred_scaled[h].cpu().numpy().reshape(-1, 1)  # (pred_len, 1)
+            pred_h = scaler.inverse_transform(pred_h_scaled)  # (pred_len, 1)
+            pred_pred_list.append(torch.from_numpy(pred_h).squeeze(-1))  # (pred_len,)
+        
+        pred_pred = torch.stack(pred_pred_list, dim=0)  # (horizon, pred_len)
+        if args.horizon == 1:
+            pred_pred = pred_pred.squeeze(0)  # (pred_len,)
+        
+        # Also denormalize ground truth for fair comparison and visualization
+        pred_gt_np = pred_gt.cpu().numpy().reshape(-1, 1)  # (pred_dim, 1)
+        pred_gt_denorm = scaler.inverse_transform(pred_gt_np)  # (pred_dim, 1)
+        pred_gt_denorm = torch.from_numpy(pred_gt_denorm).squeeze(-1)  # (pred_dim,)
+        
         # Debug: Output inference results dimensions
         print(f"  [DEBUG] Inference results dimensions:")
         print(f"    pred_pred: {pred_pred.shape}")
         print(f"    zs: {len(zs)} latent states")
         
-        # Calculate MSE for each prediction dimension
+        # Calculate MSE for each prediction dimension (using denormalized values)
         # Use first horizon step for comparison
         pred_pred_first = pred_pred[0] if pred_pred.ndim > 1 else pred_pred  # (pred_len,)
         min_len = min(pred_dim, pred_len)
@@ -528,20 +567,26 @@ def main():
         mse_per_dim = []
         for dim in range(min_len):
             # Only compare where ground truth is valid (not padding)
-            if pred_gt[dim] != -1.0 and torch.isfinite(pred_gt[dim]) and torch.isfinite(pred_pred_first[dim]):
-                mse = ((pred_pred_first[dim] - pred_gt[dim]) ** 2).item()
+            # Note: pred_gt_denorm is already denormalized
+            if pred_gt_denorm[dim] != -1.0 and torch.isfinite(pred_gt_denorm[dim]) and torch.isfinite(pred_pred_first[dim]):
+                mse = ((pred_pred_first[dim] - pred_gt_denorm[dim]) ** 2).item()
                 mse_per_dim.append(mse)
             else:
                 mse_per_dim.append(float('nan'))
         
-        print(f"  MSE per dimension: {[f'{m:.4f}' if not np.isnan(m) else 'N/A' for m in mse_per_dim[:10]]}...")
-        print(f"  Average MSE: {np.nanmean(mse_per_dim):.4f}")
+        print(f"  MSE per dimension (denormalized): {[f'{m:.4f}' if not np.isnan(m) else 'N/A' for m in mse_per_dim[:10]]}...")
+        print(f"  Average MSE (denormalized): {np.nanmean(mse_per_dim):.4f}")
         
-        # Visualize
+        # Denormalize CGM past for visualization (dataset is already normalized)
+        cgm_past_np = cgm_past.cpu().numpy().reshape(-1, 1)  # (cgm_dim, 1)
+        cgm_past_denorm = scaler.inverse_transform(cgm_past_np)  # (cgm_dim, 1)
+        cgm_past_denorm = torch.from_numpy(cgm_past_denorm).squeeze(-1)  # (cgm_dim,)
+        
+        # Visualize with denormalized values (original scale)
         save_path = os.path.join(args.output_dir, f"episode_{episode_idx}_prediction.png")
         visualize_predictions(
-            cgm=cgm_past,
-            pred_gt=pred_gt,
+            cgm=cgm_past_denorm,
+            pred_gt=pred_gt_denorm,
             pred_pred=pred_pred,
             save_path=save_path,
             episode_idx=episode_idx,
