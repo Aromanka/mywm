@@ -161,8 +161,6 @@ def compute_wm_loss(
     # prediction: need to reconstruct zs for prediction computation
     zs = torch.empty(horizon + 1, batch_size, next_z.shape[-2], next_z.shape[-1], device=cgm.device)
     z_encoded_0 = wm.encode(None, cgm_0)
-    # print(f"[DEBUG]: z_encoded_0.shape = {z_encoded_0.shape}")
-    # print(f"[DEBUG]: zs.shape = {zs.shape}")
     zs[0] = z_encoded_0
     for t in range(horizon):
         zs[t + 1] = wm.next(zs[t], act[t])
@@ -172,11 +170,15 @@ def compute_wm_loss(
     for t in range(horizon):
         pred_hat.append(wm.predict(zs[t], act[t], batch_size)[:, -pred_len: , :].squeeze(-1))
     pred_hat = torch.stack(pred_hat, dim=0)
-    # print(f"[DEBUG]: pred_hat.shape = {pred_hat.shape}")
-    # [DEBUG]: pred_hat.shape = torch.Size([32, 256, 12])
 
     # print(f"[DEBUG]: pred.shape = {pred.shape}, pred_hat.shape = {pred_hat.shape}")
     # print(f"[DEBUG]: discount.shape = {discount.shape}, discount_mean = {discount.mean()}")
+    # Debug print pred_hat and pred[1:] statistics (min, max, mean, std)
+    def print_tensor_stats(name, tensor):
+        print(f"[DEBUG] {name}: shape={tensor.shape}, min={tensor.min().item():.6f}, max={tensor.max().item():.6f}, mean={tensor.mean().item():.6f}, std={tensor.std().item():.6f}")
+
+    print_tensor_stats("pred_hat", pred_hat)
+    print_tensor_stats("pred[1:]", pred[1:])
     predict_loss = ((pred_hat - pred[1:]) ** 2 * discount).mean()
     # print(f"[DEBUG]: discount = {discount}, discount_mean = {discount.mean()}")
     

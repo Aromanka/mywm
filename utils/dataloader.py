@@ -221,8 +221,6 @@ class Dataset_WM(Dataset):
             pred_np = pred.numpy().reshape(-1, 1)
             pred_scaled = self.scaler.transform(pred_np).reshape(N, T, pred_len, 1)
             pred = torch.from_numpy(pred_scaled)
-        else:
-            self.scaler = None
         
         self.metadata = metadata  # (N, T, metadata_dim)
         self.cgm = cgm  # (N, T, cgm_len, 1)
