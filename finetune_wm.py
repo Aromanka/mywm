@@ -43,6 +43,27 @@ def load_dataset(path: str):
     return dataset
 
 
+def save_ts_args(ts_args):
+    """Convert ts_args (SimpleNamespace) to dictionary for saving."""
+    return {
+        "input_len": ts_args.input_len,
+        "pred_len": ts_args.pred_len,
+        "d_model": ts_args.d_model,
+        "n_heads": ts_args.n_heads,
+        "e_layers": ts_args.e_layers,
+        "d_layers": ts_args.d_layers,
+        "d_ff": ts_args.d_ff,
+        "dropout": ts_args.dropout,
+        "head_dropout": ts_args.head_dropout,
+        "patch_len": ts_args.patch_len,
+        "stride": ts_args.stride,
+        "time_steps": ts_args.time_steps,
+        "scheduler": ts_args.scheduler,
+        "task_name": ts_args.task_name,
+        "use_norm": ts_args.use_norm,
+    }
+
+
 def create_world_model(
     ts_args,
     metadata_dim: int,
@@ -336,6 +357,11 @@ def train_world_model(
                 "epoch": epoch + 1,
                 "step": step,
                 "loss": avg_epoch_loss,
+                "ts_args": save_ts_args(ts_args),
+                "metadata_dim": metadata_dim,
+                "cgm_dim": cgm_dim,
+                "action_dim": act_dim,
+                "pred_dim": pred_dim,
             }
             if scheduler is not None:
                 checkpoint_dict["scheduler"] = scheduler.state_dict()
@@ -349,6 +375,11 @@ def train_world_model(
         "optimizer": optimizer.state_dict(),
         "epoch": train_epochs,
         "step": step,
+        "ts_args": save_ts_args(ts_args),
+        "metadata_dim": metadata_dim,
+        "cgm_dim": cgm_dim,
+        "action_dim": act_dim,
+        "pred_dim": pred_dim,
     }
     if scheduler is not None:
         final_dict["scheduler"] = scheduler.state_dict()

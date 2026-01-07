@@ -101,15 +101,42 @@ def create_ts_args(
     return args
 
 
+def load_ts_args_from_checkpoint(checkpoint: dict, device: str = "cuda"):
+    """Load ts_args from checkpoint dictionary."""
+    if "ts_args" in checkpoint:
+        ts_args_dict = checkpoint["ts_args"]
+        # Recreate ts_args from saved dictionary
+        ts_args = create_ts_args(
+            input_len=ts_args_dict["input_len"],
+            pred_len=ts_args_dict["pred_len"],
+            d_model=ts_args_dict.get("d_model", 512),
+            n_heads=ts_args_dict.get("n_heads", 8),
+            e_layers=ts_args_dict.get("e_layers", 2),
+            d_layers=ts_args_dict.get("d_layers", 1),
+            d_ff=ts_args_dict.get("d_ff", 2048),
+            dropout=ts_args_dict.get("dropout", 0.1),
+            head_dropout=ts_args_dict.get("head_dropout", 0.1),
+            patch_len=ts_args_dict.get("patch_len", 12),
+            stride=ts_args_dict.get("stride", 12),
+            time_steps=ts_args_dict.get("time_steps", 1000),
+            scheduler=ts_args_dict.get("scheduler", "cosine"),
+            task_name=ts_args_dict.get("task_name", "finetune"),
+            use_norm=ts_args_dict.get("use_norm", 1),
+            device=device,
+        )
+        return ts_args
+    return None
+
+
 def load_world_model_from_checkpoint(
     checkpoint_path: str,
-    metadata_dim: int,
-    cgm_dim: int,
-    action_dim: int,
-    pred_dim: int,
+    metadata_dim: int = None,
+    cgm_dim: int = None,
+    action_dim: int = None,
+    pred_dim: int = None,
     device: str = "cuda",
-    input_len: int = 336,
-    pred_len: int = 96,
+    input_len: int = None,
+    pred_len: int = None,
 ):
     """Load trained world model from checkpoint."""
     print(f"Loading world model from: {checkpoint_path}")
@@ -122,20 +149,51 @@ def load_world_model_from_checkpoint(
         # If checkpoint is just the state dict
         state_dict = checkpoint
     
-    # Create ts_args - use pred_dim from dataset or provided pred_len
-    if pred_len is None:
-        pred_len = pred_dim
+    # Try to load ts_args from checkpoint
+    ts_args = load_ts_args_from_checkpoint(checkpoint, device)
     
-    # Infer input_len from cgm_dim if not provided
-    if input_len is None:
-        input_len = cgm_dim
+    # Try to load dimensions from checkpoint
+    if metadata_dim is None and "metadata_dim" in checkpoint:
+        metadata_dim = checkpoint["metadata_dim"]
+    if cgm_dim is None and "cgm_dim" in checkpoint:
+        cgm_dim = checkpoint["cgm_dim"]
+    if action_dim is None and "action_dim" in checkpoint:
+        action_dim = checkpoint["action_dim"]
+    if pred_dim is None and "pred_dim" in checkpoint:
+        pred_dim = checkpoint["pred_dim"]
     
-    ts_args = create_ts_args(
-        input_len=input_len,
-        pred_len=pred_len,
-        device=device,
-        task_name="finetune",
-    )
+    # If ts_args not found in checkpoint, create from provided/default values
+    if ts_args is None:
+        print("Warning: ts_args not found in checkpoint, using provided/default values")
+        # Use pred_dim from dataset or provided pred_len
+        if pred_len is None:
+            if pred_dim is not None:
+                pred_len = pred_dim
+            else:
+                pred_len = 96  # default
+        
+        # Infer input_len from cgm_dim if not provided
+        if input_len is None:
+            if cgm_dim is not None:
+                input_len = cgm_dim
+            else:
+                input_len = 336  # default
+        
+        ts_args = create_ts_args(
+            input_len=input_len,
+            pred_len=pred_len,
+            device=device,
+            task_name="finetune",
+        )
+    else:
+        print("Successfully loaded ts_args from checkpoint")
+    
+    # Validate dimensions are available
+    if metadata_dim is None or cgm_dim is None or action_dim is None:
+        raise ValueError(
+            f"Missing required dimensions. Please provide metadata_dim, cgm_dim, action_dim. "
+            f"Got: metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, action_dim={action_dim}"
+        )
     
     # Create model with same architecture as training
     wm = WorldModel(
@@ -150,7 +208,7 @@ def load_world_model_from_checkpoint(
     wm.eval()
     
     print(f"World model loaded with {sum(p.numel() for p in wm.parameters()):,} parameters")
-    print(f"Model config: input_len={input_len}, pred_len={pred_len}, cgm_dim={cgm_dim}")
+    print(f"Model config: input_len={ts_args.input_len}, pred_len={ts_args.pred_len}, cgm_dim={cgm_dim}")
     
     return wm, ts_args
 
@@ -393,6 +451,7 @@ def main():
     print(f"Dimensions: metadata={metadata_dim}, cgm={cgm_dim}, action={act_dim}, pred={pred_dim}")
     
     # Load world model
+    # Dimensions can be loaded from checkpoint if available
     wm, ts_args = load_world_model_from_checkpoint(
         checkpoint_path=args.checkpoint,
         metadata_dim=metadata_dim,
