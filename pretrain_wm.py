@@ -161,7 +161,6 @@ def train_world_model(
         metadata_dim=metadata_dim,
         cgm_dim=cgm_dim,
         action_dim=act_dim,
-        predict_dim=pred_dim,
         ts_args=ts_args,
     )
     
