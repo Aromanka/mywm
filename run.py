@@ -1,8 +1,5 @@
 import argparse
 import torch
-from exp.exp_timedart import Exp_TimeDART
-from exp.exp_timedart_v2 import Exp_TimeDART_v2
-from exp.exp_simmtm import Exp_SimMTM
 import random
 import numpy as np
 import os
@@ -225,14 +222,6 @@ if args.use_gpu and args.use_multi_gpu:
 
 print("Args in experiment:")
 print(args)
-
-Exp_map = {
-    "TimeDART": Exp_TimeDART,
-    "TimeDART_v2": Exp_TimeDART_v2,
-    "SimMTM": Exp_SimMTM,
-}
-
-Exp = Exp_map[args.model]
 
 if args.task_name == "pretrain":
     for ii in range(args.itr):

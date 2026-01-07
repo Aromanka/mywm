@@ -33,6 +33,7 @@ from pwm.utils.running_mean_std import RunningMeanStd
 # Import mywm modules
 from mywm.world_model import WorldModel
 from mywm.model_utils import Ensemble
+from mywm.utils.tools import transfer_weights
 
 
 def load_dataset(path: str):
@@ -53,7 +54,7 @@ def create_world_model(
     device: str = "cuda",
 ) -> WorldModel:
     """Create world model using mywm.world_model.WorldModel."""
-    print(f"Creating WorldModel: metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, action_dim={action_dim}, predict_dim={predict_dim}, latent_dim={latent_dim}")
+    print(f"Creating WorldModel: metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, action_dim={action_dim}, predict_dim={predict_dim}")
     if ts_args.task_name != "finetune":
         raise ValueError(f"ts_args.task_name must be 'finetune', but got {ts_args.task_name}")
     else:
@@ -157,6 +158,8 @@ def train_world_model(
     save_interval: int = 100,
     scheduler_gamma: float = 1.0,
     scheduler_step_size: int = 1,
+    setting: str = "",
+    load_checkpoints: str = None,
 ):
     """Train world model on preprocessed dataset."""
     
@@ -188,7 +191,27 @@ def train_world_model(
         action_dim=act_dim,
         predict_dim=pred_dim,
         ts_args=ts_args,
+        device=device,
     )
+    
+    # Load pretrain weights if specified
+    if load_checkpoints is not None and os.path.exists(load_checkpoints):
+        print(f"Loading pretrain weights from: {load_checkpoints}")
+        wm = transfer_weights(load_checkpoints, wm, exclude_head=True, device=device)
+        print("Pretrain weights loaded successfully!")
+    elif load_checkpoints is not None:
+        print(f"Warning: Pretrain checkpoint path does not exist: {load_checkpoints}")
+        print("Continuing training without pretrain weights...")
+    else:
+        # Try default path: ./outputs/pretrain_checkpoints/ckpt_best.pth
+        default_pretrain_path = "./outputs/pretrain_checkpoints/ckpt_best.pth"
+        if os.path.exists(default_pretrain_path):
+            print(f"Loading pretrain weights from default path: {default_pretrain_path}")
+            wm = transfer_weights(default_pretrain_path, wm, exclude_head=True, device=device)
+            print("Pretrain weights loaded successfully!")
+        else:
+            print(f"Default pretrain checkpoint not found at: {default_pretrain_path}")
+            print("Continuing training without pretrain weights...")
     
     # Create buffer
     buffer = Buffer(
@@ -314,11 +337,38 @@ def train_world_model(
     return wm
 
 
+
+def build_setting(args):
+    setting = "{}_{}_{}_{}_il{}_ll{}_pl{}_dm{}_df{}_nh{}_el{}_dl{}_fc{}_dp{}_hdp{}_ep{}_bs{}_lr{}_ts{}_sc{}".format(
+        args.task_name,
+        args.model,
+        args.data,
+        args.features,
+        args.input_len,
+        args.label_len,
+        args.pred_len,
+        args.d_model,
+        args.d_ff,
+        args.n_heads,
+        args.e_layers,
+        args.d_layers,
+        args.factor,
+        args.dropout,
+        args.head_dropout,
+        args.train_epochs,
+        args.batch_size,
+        args.learning_rate,
+        args.time_steps,
+        args.scheduler,
+    )
+    return setting
+
+
 def main():
     parser = argparse.ArgumentParser(description="Train World Model on preprocessed data")
     parser.add_argument("--data", required=True, help="Path to preprocessed dataset .pt file")
     parser.add_argument("--output-dir", default="checkpoints", help="Output directory for checkpoints")
-    parser.add_argument("--pretrain-steps", type=int, default=1000, help="Number of training steps")
+    parser.add_argument("--train-steps", type=int, default=1000, help="Number of training steps")
     parser.add_argument("--batch-size", type=int, default=256, help="Batch size")
     parser.add_argument("--horizon", type=int, default=32, help="Horizon for world model training")
     parser.add_argument("--lr", type=float, default=2e-3, help="Learning rate")
@@ -327,13 +377,247 @@ def main():
     parser.add_argument("--save-interval", type=int, default=100, help="Save checkpoint every N steps")
     parser.add_argument("--scheduler-gamma", type=float, default=1.0, help="Learning rate decay factor (1.0 = no decay, <1.0 = decay)")
     parser.add_argument("--scheduler-step-size", type=int, default=1, help="Number of steps between learning rate decay")
-    
+
+    # TimeDART config:
+    parser.add_argument(
+        "--task_name",
+        type=str,
+        required=True,
+        default="pretrain",
+        help="task name, options:[pretrain, finetune]",
+    )
+    parser.add_argument("--downstream_task", type=str, default="forecast", help="downstream task, options:[forecasting, classification]")
+    parser.add_argument("--is_training", type=int, default=1, help="status")
+    parser.add_argument(
+        "--model_id", type=str, required=True, default="TimeDART", help="model id"
+    )
+    parser.add_argument(
+        "--model", type=str, required=True, default="TimeDART", help="model name"
+    )
+    parser.add_argument(
+        "--llm_path", type=str, default="Qwen/Qwen2.5-0.5B", help="llm model path"
+    )
+    parser.add_argument(
+        "--backbone", type=str, default="Qwen2.5-0.5B", help="backbone model name"
+    )
+    # data loader
+    # parser.add_argument(
+    #     "--data", type=str, required=True, default="ETTh1", help="dataset type"
+    # )
+    parser.add_argument(
+        "--root_path", type=str, default="./datasets", help="root path of the data file"
+    )
+    # parser.add_argument("--data_path", type=str, default="ETTh1.csv", help="data file")
+    parser.add_argument(
+        "--features",
+        type=str,
+        default="M",
+        help="forecasting task, options:[M, S, MS]; M:multivariate predict multivariate, S:univariate predict univariate, MS:multivariate predict univariate",
+    )
+    parser.add_argument(
+        "--target", type=str, default="OT", help="target feature in S or MS task"
+    )
+    parser.add_argument(
+        "--freq",
+        type=str,
+        default="h",
+        help="freq for time features encoding, options:[s:secondly, t:minutely, h:hourly, d:daily, b:business days, w:weekly, m:monthly], you can also use more detailed freq like 15min or 3h",
+    )
+    parser.add_argument(
+        "--checkpoints",
+        type=str,
+        default="./outputs/checkpoints/",
+        help="location of model fine-tuning checkpoints",
+    )
+    parser.add_argument(
+        "--pretrain_checkpoints",
+        type=str,
+        default="./outputs/pretrain_checkpoints/",
+        help="location of model pre-training checkpoints",
+    )
+    parser.add_argument(
+        "--transfer_checkpoints",
+        type=str,
+        default="ckpt_best.pth",
+        help="checkpoints we will use to finetune, options:[ckpt_best.pth, ckpt10.pth, ckpt20.pth...]",
+    )
+    parser.add_argument(
+        "--load_checkpoints", type=str, default=None, help="location of model checkpoints"
+    )
+    parser.add_argument(
+        "--select_channels",
+        type=float,
+        default=1,
+        help="select the rate of channels to train",
+    )
+    parser.add_argument(
+        "--use_norm",
+        type=int,
+        default=1,
+        help="use normalization",
+    )
+    parser.add_argument(
+        "--accumulation_steps",
+        type=int,
+        default=4,
+        help="number of accumulation steps",
+    )
+
+    # forecasting task
+    parser.add_argument("--seq_len", type=int, default=336, help="input sequence length")
+    parser.add_argument("--input_len", type=int, default=336, help="input sequence length")
+    parser.add_argument("--label_len", type=int, default=0, help="start token length")
+    parser.add_argument(
+        "--pred_len", type=int, default=96, help="prediction sequence length"
+    )
+    parser.add_argument(
+        "--test_pred_len", type=int, default=96, help="test prediction sequence length"
+    )
+    parser.add_argument(
+        "--seasonal_patterns", type=str, default="Monthly", help="subset for M4"
+    )
+
+    # model define
+    parser.add_argument("--top_k", type=int, default=5, help="for TimesBlock")
+    parser.add_argument("--num_kernels", type=int, default=3, help="for Inception")
+    parser.add_argument("--enc_in", type=int, default=7, help="encoder input size")
+    parser.add_argument("--dec_in", type=int, default=7, help="decoder input size")
+    parser.add_argument("--c_out", type=int, default=7, help="output size")
+    parser.add_argument("--d_model", type=int, default=512, help="dimension of model")
+    parser.add_argument("--n_heads", type=int, default=8, help="num of heads")
+    parser.add_argument("--e_layers", type=int, default=2, help="num of encoder layers")
+    parser.add_argument("--d_layers", type=int, default=1, help="num of decoder layers")
+    parser.add_argument("--d_ff", type=int, default=2048, help="dimension of fcn")
+    parser.add_argument(
+        "--moving_avg", type=int, default=25, help="window size of moving average"
+    )
+    parser.add_argument("--factor", type=int, default=1, help="attn factor")
+    parser.add_argument(
+        "--distil",
+        action="store_false",
+        help="whether to use distilling in encoder, using this argument means not using distilling",
+        default=True,
+    )
+    parser.add_argument("--dropout", type=float, default=0.1, help="dropout")
+    parser.add_argument(
+        "--fc_dropout", type=float, default=0, help="fully connected dropout"
+    )
+    parser.add_argument("--head_dropout", type=float, default=0.1, help="head dropout")
+    parser.add_argument(
+        "--embed",
+        type=str,
+        default="timeF",
+        help="time features encoding, options:[timeF, fixed, learned]",
+    )
+    parser.add_argument("--activation", type=str, default="gelu", help="activation")
+    parser.add_argument(
+        "--output_attention",
+        action="store_true",
+        help="whether to output attention in ecoder",
+    )
+    parser.add_argument(
+        "--individual", type=int, default=0, help="individual head; True 1 False 0"
+    )
+    parser.add_argument("--pct_start", type=float, default=0.3, help="pct_start")
+    parser.add_argument("--patch_len", type=int, default=12, help="path length")
+    parser.add_argument("--stride", type=int, default=12, help="stride")
+
+    # optimization
+    parser.add_argument(
+        "--num_workers", type=int, default=5, help="data loader num workers"
+    )
+    parser.add_argument("--itr", type=int, default=1, help="experiments times")
+    # parser.add_argument("--train_epochs", type=int, default=10, help="train epochs")
+    # parser.add_argument(
+    #     "--batch_size", type=int, default=32, help="batch size of train input data"
+    # )
+    parser.add_argument("--patience", type=int, default=3, help="early stopping patience")
+    # parser.add_argument(
+    #     "--learning_rate", type=float, default=0.0001, help="optimizer learning rate"
+    # )
+    parser.add_argument("--des", type=str, default="test", help="exp description")
+    parser.add_argument("--loss", type=str, default="MSE", help="loss function")
+    parser.add_argument("--lradj", type=str, default="decay", help="adjust learning rate")
+    parser.add_argument(
+        "--use_amp",
+        action="store_true",
+        help="use automatic mixed precision training",
+        default=False,
+    )
+
+    # GPU
+    parser.add_argument("--use_gpu", type=bool, default=True, help="use gpu")
+    parser.add_argument("--gpu", type=int, default=0, help="gpu")
+    parser.add_argument(
+        "--use_multi_gpu", action="store_true", help="use multiple gpus", default=False
+    )
+    # parser.add_argument(
+    #     "--devices", type=str, default="0", help="device ids of multile gpus"
+    # )
+
+    # Pre-train
+    parser.add_argument(
+        "--time_steps", type=int, default=1000, help="time steps in diffusion"
+    )
+    # parser.add_argument(
+    #     "--scheduler", type=str, default="cosine", help="scheduler in diffusion"
+    # )
+
+    parser.add_argument("--lr_decay", type=float, default=0.5, help="learning rate decay")
+    parser.add_argument("--mask_ratio", type=float, default=1.0, help="mask ratio")
+
+    # Classification
+    parser.add_argument("--num_classes", type=int, default=6, help="number of classes")
+
+    ## SimMTM 
+    # Pre-train
+    parser.add_argument('--lm', type=int, default=3, help='average masking length')
+    parser.add_argument('--positive_nums', type=int, default=3, help='masking series numbers')
+    parser.add_argument('--rbtp', type=int, default=1, help='0: rebuild the embedding of oral series; 1: rebuild oral series')
+    parser.add_argument('--temperature', type=float, default=0.2, help='temperature')
+    parser.add_argument('--masked_rule', type=str, default='geometric', help='geometric, random, masked tail, masked head')
+    parser.add_argument('--mask_rate', type=float, default=0.5, help='mask ratio')
+
+
     args = parser.parse_args()
+    args.use_gpu = True if torch.cuda.is_available() and args.use_gpu else False
+
+    if args.use_gpu and args.use_multi_gpu:
+        args.devices = args.devices.replace(" ", "")
+        device_ids = args.devices.split(",")
+        args.device_ids = [int(id_) for id_ in device_ids]
+
+    print("Args in experiment:")
+    print(args)
+
+    setting = build_setting(args)
+    
+    # Set up pretrain checkpoint path
+    # Default to ./outputs/pretrain_checkpoints/ckpt_best.pth if not specified
+    if args.load_checkpoints is None:
+        pretrain_checkpoint_path = "./outputs/pretrain_checkpoints/ckpt_best.pth"
+    else:
+        # If load_checkpoints is specified, try to construct path
+        if os.path.exists(args.load_checkpoints):
+            pretrain_checkpoint_path = args.load_checkpoints
+        else:
+            # Try constructing path from pretrain_checkpoints, data, and transfer_checkpoints
+            constructed_path = os.path.join(
+                args.pretrain_checkpoints, args.data, args.transfer_checkpoints
+            )
+            if os.path.exists(constructed_path):
+                pretrain_checkpoint_path = constructed_path
+            else:
+                # Fall back to default
+                pretrain_checkpoint_path = "./outputs/pretrain_checkpoints/ckpt_best.pth"
+    
+    print(f"Will attempt to load pretrain weights from: {pretrain_checkpoint_path}")
     
     train_world_model(
+        ts_args=args,
         dataset_path=args.data,
         output_dir=args.output_dir,
-        pretrain_steps=args.pretrain_steps,
+        train_steps=args.train_steps,
         batch_size=args.batch_size,
         horizon=args.horizon,
         lr=args.lr,
@@ -342,6 +626,8 @@ def main():
         save_interval=args.save_interval,
         scheduler_gamma=args.scheduler_gamma,
         scheduler_step_size=args.scheduler_step_size,
+        setting=setting,
+        load_checkpoints=pretrain_checkpoint_path,
     )
 
 
