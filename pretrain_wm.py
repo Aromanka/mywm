@@ -27,12 +27,13 @@ from torch.nn.utils.clip_grad import clip_grad_norm_
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 # Import PWM utilities (these are shared)
-from pwm.utils.buffer import Buffer
 from pwm.utils.running_mean_std import RunningMeanStd
+from torch.utils.data import DataLoader
 
 # Import mywm modules
 from mywm.world_model import WorldModel
 from mywm.model_utils import Ensemble
+from utils.dataloader import Dataset_WM
 
 
 def load_dataset(path: str):
@@ -71,25 +72,25 @@ def create_world_model(
 
 def compute_wm_loss(
     wm: WorldModel,
-    metadata: torch.Tensor,
-    cgm: torch.Tensor,
-    act: torch.Tensor,
-    pred: torch.Tensor,
+    metadata: torch.Tensor = None,
+    cgm: torch.Tensor = None,
+    act: torch.Tensor = None,
+    pred: torch.Tensor = None,
     gamma: float = 0.99,
 ):
     """
-    Compute world model loss (dynamics + reward prediction).
+    Compute world model loss for pretraining (reconstruction loss).
     
     Args:
         wm: WorldModel instance
-        metadata: (horizon+1, batch_size, metadata_dim) - metadata
-        cgm: (horizon+1, batch_size, cgm_dim) - cgm
-        act: (horizon, batch_size, act_dim) - actions
-        pred: (horizon, batch_size, pred_dim) - predicted cgm values
-        gamma: discount factor
+        metadata: Optional - not used in pretrain
+        cgm: (batch_size, cgm_len, 1) - CGM sequence for pretraining
+        act: Optional - not used in pretrain
+        pred: Optional - not used in pretrain
+        gamma: discount factor (not used in pretrain)
     
     Returns:
-        total_loss, dynamics_loss, reward_loss
+        total_loss, diff_loss, None
     """
     # todo: 检查累积loss
     # obs = torch.cat([metadata, cgm], dim=-1)
@@ -144,25 +145,20 @@ def train_world_model(
     print(f"Using device: {device}")
     print(f"Pretrain checkpoints will be saved to: {pretrain_checkpoint_dir}")
     
-    # Load dataset
-    dataset = load_dataset(dataset_path)
-    # metadata = dataset["metadata"].reshape(-1, dataset["metadata"].shape[-1])  # (N*T, metadata_dim)
-    # cgm = dataset["cgm"].reshape(-1, dataset["cgm"].shape[-1])  # (N*T, cgm_dim)
-    # action = dataset["action"].reshape(-1, dataset["action"].shape[-1])  # (N*T, act_dim)
-    # pred = dataset["pred"].reshape(-1, dataset["pred"].shape[-1])  # (N*T, pred_dim)
-    metadata = dataset["metadata"]  # (N*T, metadata_dim)
-    cgm = dataset["cgm"]  # (N*T, cgm_dim)
-    action = dataset["action"]  # (N*T, act_dim)
-    pred = dataset["pred"]  # (N*T, pred_dim)
+    # Load dataset to infer dimensions
+    dataset_raw = load_dataset(dataset_path)
+    metadata = dataset_raw["metadata"]  # (N, T, metadata_dim)
+    cgm = dataset_raw["cgm"]  # (N, T, cgm_dim, 1)
+    action = dataset_raw["action"]  # (N, T, act_dim)
+    pred = dataset_raw["pred"]  # (N, T, pred_total_dim, 1)
     
     # Infer dimensions
     N, T, metadata_dim = metadata.shape
-    N, T, cgm_dim = cgm.shape
+    _, _, cgm_dim, _ = cgm.shape
     _, _, act_dim = action.shape
-    # pred is always 4D: (N, T, pred_dim, 1)
-    pred_dim = pred.shape[-2]
-    # print(f"Dataset: {N} episodes, {T} timesteps per episode")
-    print(f"metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, act_dim={act_dim}, pred_dim={pred_dim}")
+    # pred is 4D: (N, T, pred_total_dim, 1)
+    pred_total_dim = pred.shape[-2]
+    print(f"metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, act_dim={act_dim}, pred_total_dim={pred_total_dim}")
     
     # Create world model
     wm = create_world_model(
@@ -172,32 +168,30 @@ def train_world_model(
         ts_args=ts_args,
     )
     
-    # Create buffer
-    buffer = Buffer(
-        buffer_size=min(1_000_000, N * T),
+    # Create Dataset_WM for pretrain (use finetune mode but only use CGM)
+    # For pretrain, we only need CGM data, so we use finetune mode but ignore pred
+    print("Creating Dataset_WM...")
+    train_dataset = Dataset_WM(
+        data_path=dataset_path,
+        mode='finetune',
         batch_size=batch_size,
-        horizon=horizon,
-        device=device,
+        cgm_len=cgm_dim,
+        pred_len=None,  # Not used in pretrain, but required for Dataset_WM
+        scale=True,
     )
     
-    # Add all episodes to buffer
-    print("Adding episodes to buffer...")
-    from tensordict import TensorDict
+    # Create DataLoader
+    # Note: Dataset_WM.__getitem__ already returns batches, so we set DataLoader batch_size=1
+    # and shuffle the dataset indices
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=1,  # Dataset_WM already returns batches
+        shuffle=True,
+        num_workers=0,  # Set to 0 to avoid multiprocessing issues
+        pin_memory=True if device.type == 'cuda' else False,
+    )
     
-    for i in range(N):
-        # pred[i] is (T, pred_dim), always 2D
-        td = TensorDict(
-            {
-                "metadata": metadata[i],
-                "cgm": cgm[i],
-                "action": action[i],
-                "pred": pred[i],  # (T, pred_dim)
-            },
-            batch_size=[T],
-        )
-        buffer.add(td)
-    
-    print(f"Buffer contains {buffer.num_eps} episodes")
+    print(f"Dataset contains {len(train_dataset)} batches")
     
     # Optimizer
     optimizer = torch.optim.Adam(wm.parameters(), lr=lr)
@@ -212,13 +206,6 @@ def train_world_model(
         scheduler = None
         print("Learning rate scheduler disabled (scheduler_gamma >= 1.0)")
     
-    # Optional: observation normalization
-    # Create separate normalization for metadata and cgm
-    metadata_rms = RunningMeanStd(shape=(metadata_dim,), device=device)
-    cgm_rms = RunningMeanStd(shape=(cgm_dim,), device=device)
-    metadata_rms.update(metadata.reshape(-1, metadata_dim))
-    cgm_rms.update(cgm.reshape(-1, cgm_dim))
-    
     # Training loop
     print(f"\nStarting training for {train_steps} steps...")
     print("=" * 80)
@@ -226,17 +213,43 @@ def train_world_model(
     # Track best loss for saving best checkpoint
     best_loss = float('inf')
     
-    for step in range(train_steps):
-        # Sample batch
-        metadata_batch, cgm_batch, act_batch, pred_batch = buffer.sample()
-        
-        # Normalize observations separately
-        metadata_batch = metadata_rms.normalize(metadata_batch)
-        cgm_batch = cgm_rms.normalize(cgm_batch)
+    # Create iterator for DataLoader
+    data_iter = iter(train_loader)
+    step = 0
+    
+    while step < train_steps:
+        try:
+            # Get next batch from DataLoader
+            batch = next(data_iter)
+            # Dataset_WM returns (cgm_batch, pred_batch)
+            # DataLoader with batch_size=1 adds an extra dimension, so we need to squeeze it
+            # batch is a tuple: (cgm_batch, pred_batch) where each is (1, batch_size, cgm_len, 1)
+            cgm_batch, _ = batch  # cgm_batch: (1, batch_size, cgm_len, 1)
+            cgm_batch = cgm_batch.squeeze(0)  # Remove first dimension: (batch_size, cgm_len, 1)
+            cgm_batch = cgm_batch.to(device)
+            
+            # Reshape for pretrain: (batch_size, cgm_len, 1) -> (batch_size, cgm_len)
+            # The pretrain function expects (batch_size, input_len, num_features)
+            # where num_features=1 for CGM
+            # Actually, looking at world_model.py, pretrain expects (batch_size, input_len, num_features)
+            # So (batch_size, cgm_len, 1) should be correct
+            
+        except StopIteration:
+            # Restart iterator if we've exhausted the dataset
+            data_iter = iter(train_loader)
+            continue
         
         # Forward pass
         optimizer.zero_grad()
-        loss, dyn_loss, pred_loss = compute_wm_loss(wm, metadata_batch, cgm_batch, act_batch, pred_batch)
+        # For pretrain, we only pass cgm_batch
+        # compute_wm_loss expects (metadata, cgm, act, pred), but for pretrain we only use cgm
+        loss, dyn_loss, pred_loss = compute_wm_loss(
+            wm, 
+            None,  # metadata not used in pretrain
+            cgm_batch, 
+            None,  # action not used in pretrain
+            None   # pred not used in pretrain
+        )
         
         # Backward pass
         loss.backward()
@@ -250,10 +263,13 @@ def train_world_model(
         else:
             current_lr = lr
         
+        # Increment step counter
+        step += 1
+        
         # Logging
-        if (step + 1) % 10 == 0:
+        if step % 10 == 0:
             print(
-                f"Step {step+1:5d}/{train_steps} | "
+                f"Step {step:5d}/{train_steps} | "
                 f"Loss: {loss.item():.4f} | "
                 f"Dyn: {dyn_loss:.4f} | "
                 f"Pred: {pred_loss:.4f} | "
@@ -271,19 +287,19 @@ def train_world_model(
             print(f"Saved best checkpoint (loss={best_loss:.4f}): {best_checkpoint_path}")
         
         # Save periodic checkpoint
-        if (step + 1) % save_interval == 0:
-            # Save to pretrain_checkpoints directory with ckpt{step+1}.pth format
-            checkpoint_path = os.path.join(pretrain_checkpoint_dir, f"ckpt{step+1}.pth")
+        if step % save_interval == 0:
+            # Save to pretrain_checkpoints directory with ckpt{step}.pth format
+            checkpoint_path = os.path.join(pretrain_checkpoint_dir, f"ckpt{step}.pth")
             # Save in format compatible with transfer_weights
             torch.save(wm.state_dict(), checkpoint_path)
             print(f"Saved periodic checkpoint: {checkpoint_path}")
             
             # Also save full checkpoint to output_dir for backup
-            full_checkpoint_path = os.path.join(output_dir, f"wm_step_{step+1}.pt")
+            full_checkpoint_path = os.path.join(output_dir, f"wm_step_{step}.pt")
             checkpoint_dict = {
                 "world_model": wm.state_dict(),
                 "optimizer": optimizer.state_dict(),
-                "step": step + 1,
+                "step": step,
                 "loss": loss.item(),
             }
             if scheduler is not None:
@@ -296,8 +312,6 @@ def train_world_model(
         "world_model": wm.state_dict(),
         "optimizer": optimizer.state_dict(),
         "step": train_steps,
-        "metadata_rms": metadata_rms,
-        "cgm_rms": cgm_rms,
     }
     if scheduler is not None:
         final_dict["scheduler"] = scheduler.state_dict()
