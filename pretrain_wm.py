@@ -533,9 +533,9 @@ def main():
     parser.add_argument(
         "--time_steps", type=int, default=1000, help="time steps in diffusion"
     )
-    # parser.add_argument(
-    #     "--scheduler", type=str, default="cosine", help="scheduler in diffusion"
-    # )
+    parser.add_argument(
+        "--scheduler", type=str, default="cosine", help="scheduler in diffusion"
+    )
 
     parser.add_argument("--lr_decay", type=float, default=0.5, help="learning rate decay")
     parser.add_argument("--mask_ratio", type=float, default=1.0, help="mask ratio")
