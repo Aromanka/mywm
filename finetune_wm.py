@@ -101,12 +101,29 @@ def compute_wm_loss(
         .view((horizon, 1, 1))
     )
     
-    # Compute targets: encode next observations
-    with torch.no_grad():
-        next_z = wm.encode(metadata[1:], cgm[1:])
+    # Prepare inputs for encode: encode expects (batch_size, input_len, num_features)
+    # For single timestep: (batch_size, features) -> (batch_size, 1, features)
+    # For multiple timesteps: (horizon, batch_size, features) -> (batch_size, horizon, features)
+    def _prepare_encode_input(x: torch.Tensor) -> torch.Tensor:
+        """Prepare input for encode method: ensure (batch_size, input_len, num_features) shape."""
+        if x.dim() == 2:
+            # Single timestep: (batch_size, features) -> (batch_size, 1, features)
+            return x.unsqueeze(1)
+        elif x.dim() == 3 and x.shape[0] != batch_size:
+            # Multiple timesteps: (horizon, batch_size, features) -> (batch_size, horizon, features)
+            return x.transpose(0, 1)
+        return x
     
-    # Latent rollout
-    z = wm.encode(metadata[0], cgm[0])
+    # Compute targets: encode next observations（保持原逻辑，只编码起点和后续整体）
+    with torch.no_grad():
+        metadata_next = _prepare_encode_input(metadata[1:])
+        cgm_next = _prepare_encode_input(cgm[1:])
+        next_z = wm.encode(metadata_next, cgm_next)
+    
+    # Latent rollout（保持原逻辑，仅编码首步）
+    metadata_0 = _prepare_encode_input(metadata[0])
+    cgm_0 = _prepare_encode_input(cgm[0])
+    z = wm.encode(metadata_0, cgm_0)
     dynamics_loss = 0.0
     
     for t in range(horizon):
@@ -116,7 +133,8 @@ def compute_wm_loss(
     
     # prediction: need to reconstruct zs for prediction computation
     zs = torch.empty(horizon + 1, batch_size, next_z.shape[-1], device=cgm.device)
-    zs[0] = wm.encode(metadata[0], cgm[0])
+    z_encoded_0 = wm.encode(metadata_0, cgm_0)
+    zs[0] = z_encoded_0
     for t in range(horizon):
         zs[t + 1] = wm.next(zs[t], act[t])
     
