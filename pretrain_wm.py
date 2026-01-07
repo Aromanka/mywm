@@ -52,7 +52,7 @@ def create_world_model(
     device: str = "cuda",
 ) -> WorldModel:
     """Create world model using mywm.world_model.WorldModel."""
-    print(f"Creating WorldModel: metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, action_dim={action_dim}, predict_dim={predict_dim}")
+    print(f"Creating WorldModel: metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, action_dim={action_dim}")
     if ts_args.task_name != "pretrain":
         raise ValueError(f"ts_args.task_name must be 'pretrain', but got {ts_args.task_name}")
     else:
