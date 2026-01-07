@@ -103,8 +103,11 @@ def compute_wm_loss(
     
     
     def _prepare_cgm_input(x: torch.Tensor) -> torch.Tensor:
-        a, b, c = x.shape
-        x = x.reshape(a*b, c, 1)
+        if len(x.shape) == 2:
+            x = x.unsqueeze(1)
+        elif len(x.shape) == 3:
+            a, b, c = x.shape
+            x = x.reshape(a*b, c, 1)
         return x  # (a*b, c, 1)
     
     # Compute targets: encode next observations（保持原逻辑，只编码起点和后续整体）
@@ -131,7 +134,7 @@ def compute_wm_loss(
     
     # prediction: need to reconstruct zs for prediction computation
     zs = torch.empty(horizon + 1, batch_size, next_z.shape[-1], device=cgm.device)
-    z_encoded_0 = wm.encode(metadata_0, cgm_0)
+    z_encoded_0 = wm.encode(None, cgm_0)
     zs[0] = z_encoded_0
     for t in range(horizon):
         zs[t + 1] = wm.next(zs[t], act[t])
