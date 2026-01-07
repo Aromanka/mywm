@@ -121,8 +121,6 @@ class WorldModel(nn.Module):
         self.seq_len = int((self.input_len - self.patch_len) / self.stride) + 1
 
         # ==== Encoder Part ====
-        self._encoder = None
-
         self.enc_embedding = PatchEmbedding(
             patch_len=self.patch_len,
             d_model=self.d_model,

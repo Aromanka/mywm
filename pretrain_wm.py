@@ -192,14 +192,7 @@ def train_world_model(
     print(f"Buffer contains {buffer.num_eps} episodes")
     
     # Optimizer
-    optimizer = torch.optim.Adam(
-        [
-            {"params": wm._encoder.parameters()},
-            {"params": wm._dynamics.parameters()},
-            {"params": wm._predict.parameters()},
-        ],
-        lr=lr,
-    )
+    optimizer = torch.optim.Adam(wm.parameters(), lr=lr)
     
     # Learning rate scheduler
     if scheduler_gamma < 1.0:
