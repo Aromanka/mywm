@@ -80,6 +80,29 @@ def clean_cgm_data(csv_path, output_path=None, cgm_column='CGM', date_column='da
             print(f"可用列: {list(df.columns)}")
         return stats
     stats['id_column_exists'] = True
+
+    # 3.1 将ID数值加到日期年份上，便于按唯一ID区分时间轴
+    if verbose:
+        print(f"\n{'='*60}")
+        print(f"步骤0: 按ID偏移日期年份")
+        print(f"{'='*60}")
+    # 转换日期与ID
+    dates = pd.to_datetime(df[date_column], errors='coerce')
+    id_numeric = pd.to_numeric(df[id_column], errors='coerce')
+    invalid_dates = dates.isna().sum()
+    invalid_ids = id_numeric.isna().sum()
+    # 将ID作为年份偏移（NaN视为0）
+    offset_years = id_numeric.fillna(0).astype(int)
+    df[date_column] = [
+        (d + pd.DateOffset(years=dy)) if pd.notnull(d) else pd.NaT
+        for d, dy in zip(dates, offset_years)
+    ]
+    if verbose:
+        if invalid_dates > 0:
+            print(f"⚠️  {invalid_dates} 行日期无法解析，已置为NaT")
+        if invalid_ids > 0:
+            print(f"⚠️  {invalid_ids} 行ID无法转换为数值，已按0处理")
+        print("✓ 日期已按ID年份偏移完成")
     
     # 4. 去除CGM列中包含NaN的行
     if verbose:

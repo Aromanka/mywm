@@ -6,7 +6,7 @@ python finetune_wm.py \
     --horizon 1 \
     --lr 2e-5 \
     --device cuda \
-    --task_name pretrain \
+    --task_name finetune \
     --downstream_task forecast \
     --is_training 1 \
     --input_len 288 \
