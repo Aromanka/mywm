@@ -234,7 +234,9 @@ class WorldModel(nn.Module):
         #     z = z.reshape(batch_size * num_features, seq_len, d_model)
         return self.dynamics_head(z)  # [bs, seq_len, d_model]
 
-    def predict(self, z, _):
+    def predict(self, z, _, batch_size):
+        _, seq_len, d_model = z.shape
+        z = z.reshape(batch_size, -1, seq_len, d_model)
         pred = self.predict_head(z) # [bs, pred_len, n_vars]
         # return pred[:, -self.pred_len: , :]
         return pred
