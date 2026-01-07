@@ -367,11 +367,27 @@ def main():
     # Load dataset
     metadata, cgm, action, pred = load_dataset(args.data)
     
-    # Infer dimensions
+    # Infer dimensions - handle both 3D and 4D shapes
     N, _, metadata_dim = metadata.shape
-    _, _, cgm_dim = cgm.shape
+    
+    # Handle cgm: could be (N, T, cgm_dim) or (N, T, cgm_dim, 1)
+    if cgm.ndim == 4:
+        _, _, cgm_dim, _ = cgm.shape
+        # Squeeze last dimension for easier handling
+        cgm = cgm.squeeze(-1)  # (N, T, cgm_dim)
+    else:
+        _, _, cgm_dim = cgm.shape
+    
+    # Handle action: (N, T, act_dim)
     _, _, act_dim = action.shape
-    _, _, pred_dim = pred.shape
+    
+    # Handle pred: could be (N, T, pred_dim) or (N, T, pred_dim, 1)
+    if pred.ndim == 4:
+        _, _, pred_dim, _ = pred.shape
+        # Squeeze last dimension for easier handling
+        pred = pred.squeeze(-1)  # (N, T, pred_dim)
+    else:
+        _, _, pred_dim = pred.shape
     
     print(f"Dataset: {N} episodes")
     print(f"Dimensions: metadata={metadata_dim}, cgm={cgm_dim}, action={act_dim}, pred={pred_dim}")
