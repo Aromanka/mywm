@@ -30,6 +30,6 @@ python finetune_wm.py \
     --pct_start 0.3 \
     --use_norm 0 \
     --scheduler-gamma 0.4 \
-    --scheduler-step_size 1
+    --scheduler-step-size 1
     # --lr_decay 0.6 \
     # --lradj decay \
