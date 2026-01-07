@@ -101,35 +101,36 @@ def compute_wm_loss(
         .view((horizon, 1, 1))
     )
     
-    # Prepare inputs for encode: add batch dimension if needed
-    # For single timestep: (batch_size, features) -> (batch_size, 1, features)
-    # For multiple timesteps: keep (horizon, batch_size, features) shape
-    def _prepare_encode_input(x: torch.Tensor) -> torch.Tensor:
-        """Prepare input for encode method: add sequence dimension for single timestep, keep shape for multiple timesteps."""
+    
+    def _prepare_cgm_input(x: torch.Tensor) -> torch.Tensor:
+        """Prepare input for encode method: ensure (batch_size, seq_len, num_features) shape.
+        - Single timestep: (batch_size, features) -> (batch_size, 1, features)
+        - Multiple timesteps: (horizon, batch_size, features) -> (batch_size, horizon, features)
+        """
         if x.dim() == 2:
             # Single timestep: (batch_size, features) -> (batch_size, 1, features)
             return x.unsqueeze(1)
         elif x.dim() == 3:
-            # Multiple timesteps: (horizon, batch_size, features) -> (horizon, batch_size, features)
-            return x
-        # For multiple timesteps: return as (horizon, batch_size, features)
+            # Multiple timesteps: (horizon, batch_size, features) -> (batch_size, horizon, features)
+            # This reshapes (batch_size, horizon, seq_len) where num_features=1 to (batch_size, seq_len, num_features)
+            return x.transpose(0, 1)  # (horizon, batch_size, features) -> (batch_size, horizon, features)
         return x
     
     # Compute targets: encode next observations（保持原逻辑，只编码起点和后续整体）
     with torch.no_grad():
         next_z = []
         for metadata_i, cgm_i in zip(metadata[1:], cgm[1:]):
-            metadata_i = _prepare_encode_input(metadata_i)
-            cgm_i = _prepare_encode_input(cgm_i)
+            # metadata_i = _prepare_encode_input(metadata_i)
+            cgm_i = _prepare_cgm_input(cgm_i)
             print(f"[DEBUG]: metadata_i.shape = {metadata_i.shape}, cgm_i.shape = {cgm_i.shape}")
-            next_z.append(wm.encode(metadata_i, cgm_i))
+            next_z.append(wm.encode(None, cgm_i))
         next_z = torch.stack(next_z, dim=0)
         print(f"[DEBUG]: next_z.shape = {next_z.shape}")
     
     # Latent rollout（保持原逻辑，仅编码首步）
-    metadata_0 = _prepare_encode_input(metadata[0])
-    cgm_0 = _prepare_encode_input(cgm[0])
-    z = wm.encode(metadata_0, cgm_0)
+    # metadata_0 = _prepare_encode_input(metadata[0])
+    cgm_0 = _prepare_cgm_input(cgm[0])
+    z = wm.encode(None, cgm_0)
     dynamics_loss = 0.0
     
     for t in range(horizon):
