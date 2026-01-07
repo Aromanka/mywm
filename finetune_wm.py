@@ -252,6 +252,7 @@ def train_world_model(
     
     # Optimizer
     optimizer = torch.optim.Adam(wm.parameters(), lr=lr)
+    print(f"learning rate = {lr}")
     
     # Learning rate scheduler
     if scheduler_gamma < 1.0:

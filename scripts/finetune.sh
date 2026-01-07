@@ -4,7 +4,7 @@ python finetune_wm.py \
     --train-epochs 2 \
     --batch-size 256 \
     --horizon 32 \
-    --lr 0.0002 \
+    --lr 2e-5 \
     --device cuda \
     --task_name finetune \
     --downstream_task forecast \
