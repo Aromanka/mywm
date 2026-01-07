@@ -365,18 +365,18 @@ def main():
     )
     parser.add_argument("--downstream_task", type=str, default="forecast", help="downstream task, options:[forecasting, classification]")
     parser.add_argument("--is_training", type=int, default=1, help="status")
-    parser.add_argument(
-        "--model_id", type=str, required=True, default="TimeDART", help="model id"
-    )
-    parser.add_argument(
-        "--model", type=str, required=True, default="TimeDART", help="model name"
-    )
-    parser.add_argument(
-        "--llm_path", type=str, default="Qwen/Qwen2.5-0.5B", help="llm model path"
-    )
-    parser.add_argument(
-        "--backbone", type=str, default="Qwen2.5-0.5B", help="backbone model name"
-    )
+    # parser.add_argument(
+    #     "--model_id", type=str, required=True, default="TimeDART", help="model id"
+    # )
+    # parser.add_argument(
+    #     "--model", type=str, required=True, default="TimeDART", help="model name"
+    # )
+    # parser.add_argument(
+    #     "--llm_path", type=str, default="Qwen/Qwen2.5-0.5B", help="llm model path"
+    # )
+    # parser.add_argument(
+    #     "--backbone", type=str, default="Qwen2.5-0.5B", help="backbone model name"
+    # )
     # data loader
     # parser.add_argument(
     #     "--data", type=str, required=True, default="ETTh1", help="dataset type"
