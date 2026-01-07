@@ -145,13 +145,13 @@ def train_world_model(
     ts_args,
     dataset_path: str,
     output_dir: str,
-    train_steps: int = 1000,
+    train_epochs: int = 10,
     batch_size: int = 256,
     horizon: int = 32,
     lr: float = 2e-3,
     grad_norm: float = 20.0,
     device: str = "cuda",
-    save_interval: int = 100,
+    save_interval: int = 1,
     scheduler_gamma: float = 1.0,
     scheduler_step_size: int = 1,
 ):
@@ -218,72 +218,94 @@ def train_world_model(
         scheduler = None
         print("Learning rate scheduler disabled (scheduler_gamma >= 1.0)")
     
+    # Calculate number of batches per epoch
+    num_batches = len(train_loader)
+    total_steps = train_epochs * num_batches
+    
     # Training loop
-    print(f"\nStarting training for {train_steps} steps...")
+    print(f"\nStarting training for {train_epochs} epochs ({num_batches} batches per epoch, {total_steps} total steps)...")
     print("=" * 80)
     
-    data_iter = iter(train_loader)
     step = 0
     
-    while step < train_steps:
-        try:
-            batch = next(data_iter)
-        except StopIteration:
-            data_iter = iter(train_loader)
-            continue
+    for epoch in range(train_epochs):
+        epoch_loss = 0.0
+        epoch_dyn_loss = 0.0
+        epoch_pred_loss = 0.0
+        num_batches_in_epoch = 0
         
-        # Dataset returns shapes:
-        # metadata: (1, batch, window, metadata_dim)
-        # cgm: (1, batch, window, cgm_len, 1)
-        # action: (1, batch, window, act_dim)
-        # pred: (1, batch, window, pred_len, 1)
-        metadata_batch, cgm_batch, act_batch, pred_batch = batch
-        metadata_batch = metadata_batch.squeeze(0)  # (batch, window, metadata_dim)
-        cgm_batch = cgm_batch.squeeze(0)  # (batch, window, cgm_len, 1)
-        act_batch = act_batch.squeeze(0)  # (batch, window, act_dim)
-        pred_batch = pred_batch.squeeze(0)  # (batch, window, pred_len, 1)
+        for batch_idx, batch in enumerate(train_loader):
+            # Dataset returns shapes:
+            # metadata: (1, batch, window, metadata_dim)
+            # cgm: (1, batch, window, cgm_len, 1)
+            # action: (1, batch, window, act_dim)
+            # pred: (1, batch, window, pred_len, 1)
+            metadata_batch, cgm_batch, act_batch, pred_batch = batch
+            metadata_batch = metadata_batch.squeeze(0)  # (batch, window, metadata_dim)
+            cgm_batch = cgm_batch.squeeze(0)  # (batch, window, cgm_len, 1)
+            act_batch = act_batch.squeeze(0)  # (batch, window, act_dim)
+            pred_batch = pred_batch.squeeze(0)  # (batch, window, pred_len, 1)
+            
+            # Permute to (window, batch, dim)
+            metadata_batch = metadata_batch.permute(1, 0, 2).to(device)  # (window, batch, metadata_dim)
+            cgm_batch = cgm_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, cgm_dim)
+            act_batch = act_batch.permute(1, 0, 2).to(device)  # (window, batch, act_dim)
+            pred_batch = pred_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, pred_len)
+            
+            # Forward pass
+            optimizer.zero_grad()
+            loss, dyn_loss, pred_loss = compute_wm_loss(wm, metadata_batch, cgm_batch, act_batch, pred_batch)
+            
+            # Backward pass
+            loss.backward()
+            grad_norm_val = clip_grad_norm_(wm.parameters(), grad_norm)
+            optimizer.step()
+            
+            # Update learning rate
+            if scheduler is not None:
+                scheduler.step()
+                current_lr = optimizer.param_groups[0]['lr']
+            else:
+                current_lr = lr
+            
+            step += 1
+            epoch_loss += loss.item()
+            epoch_dyn_loss += dyn_loss
+            epoch_pred_loss += pred_loss
+            num_batches_in_epoch += 1
+            
+            # Logging
+            if step % 10 == 0:
+                print(
+                    f"Epoch {epoch+1}/{train_epochs} | "
+                    f"Step {step:5d}/{total_steps} | "
+                    f"Loss: {loss.item():.4f} | "
+                    f"Dyn: {dyn_loss:.4f} | "
+                    f"Pred: {pred_loss:.4f} | "
+                    f"Grad: {grad_norm_val:.2f} | "
+                    f"LR: {current_lr:.2e}"
+                )
         
-        # Permute to (window, batch, dim)
-        metadata_batch = metadata_batch.permute(1, 0, 2).to(device)  # (window, batch, metadata_dim)
-        cgm_batch = cgm_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, cgm_dim)
-        act_batch = act_batch.permute(1, 0, 2).to(device)  # (window, batch, act_dim)
-        pred_batch = pred_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, pred_len)
-        
-        # Forward pass
-        optimizer.zero_grad()
-        loss, dyn_loss, pred_loss = compute_wm_loss(wm, metadata_batch, cgm_batch, act_batch, pred_batch)
-        
-        # Backward pass
-        loss.backward()
-        grad_norm_val = clip_grad_norm_(wm.parameters(), grad_norm)
-        optimizer.step()
-        
-        # Update learning rate
-        if scheduler is not None:
-            scheduler.step()
-            current_lr = optimizer.param_groups[0]['lr']
-        else:
-            current_lr = lr
-        
-        # Logging
-        if (step + 1) % 10 == 0:
-            print(
-                f"Step {step+1:5d}/{train_steps} | "
-                f"Loss: {loss.item():.4f} | "
-                f"Dyn: {dyn_loss:.4f} | "
-                f"Pred: {pred_loss:.4f} | "
-                f"Grad: {grad_norm_val:.2f} | "
-                f"LR: {current_lr:.2e}"
-            )
+        # Epoch summary
+        avg_epoch_loss = epoch_loss / num_batches_in_epoch
+        avg_epoch_dyn_loss = epoch_dyn_loss / num_batches_in_epoch
+        avg_epoch_pred_loss = epoch_pred_loss / num_batches_in_epoch
+        print(
+            f"Epoch {epoch+1}/{train_epochs} completed | "
+            f"Avg Loss: {avg_epoch_loss:.4f} | "
+            f"Avg Dyn: {avg_epoch_dyn_loss:.4f} | "
+            f"Avg Pred: {avg_epoch_pred_loss:.4f}"
+        )
         
         # Save checkpoint
-        if (step + 1) % save_interval == 0:
-            checkpoint_path = os.path.join(output_dir, f"wm_step_{step+1}.pt")
+        if (epoch + 1) % save_interval == 0:
+            checkpoint_path = os.path.join(output_dir, f"wm_epoch_{epoch+1}.pt")
             checkpoint_dict = {
                 "world_model": wm.state_dict(),
                 "optimizer": optimizer.state_dict(),
-                "step": step + 1,
-                "loss": loss.item(),
+                "epoch": epoch + 1,
+                "step": step,
+                "loss": avg_epoch_loss,
             }
             if scheduler is not None:
                 checkpoint_dict["scheduler"] = scheduler.state_dict()
@@ -295,7 +317,8 @@ def train_world_model(
     final_dict = {
         "world_model": wm.state_dict(),
         "optimizer": optimizer.state_dict(),
-        "step": train_steps,
+        "epoch": train_epochs,
+        "step": step,
     }
     if scheduler is not None:
         final_dict["scheduler"] = scheduler.state_dict()
@@ -309,13 +332,13 @@ def main():
     parser = argparse.ArgumentParser(description="Train World Model on preprocessed data")
     parser.add_argument("--data", required=True, help="Path to preprocessed dataset .pt file")
     parser.add_argument("--output-dir", default="checkpoints", help="Output directory for checkpoints")
-    parser.add_argument("--train-steps", type=int, default=1000, help="Number of training steps")
+    parser.add_argument("--train-epochs", type=int, default=10, help="Number of training epochs")
     parser.add_argument("--batch-size", type=int, default=256, help="Batch size")
     parser.add_argument("--horizon", type=int, default=32, help="Horizon for world model training")
     parser.add_argument("--lr", type=float, default=2e-3, help="Learning rate")
     parser.add_argument("--grad-norm", type=float, default=20.0, help="Gradient clipping norm")
     parser.add_argument("--device", default="cuda", help="Device (cuda/cpu)")
-    parser.add_argument("--save-interval", type=int, default=100, help="Save checkpoint every N steps")
+    parser.add_argument("--save-interval", type=int, default=1, help="Save checkpoint every N epochs")
     parser.add_argument("--scheduler-gamma", type=float, default=1.0, help="Learning rate decay factor (1.0 = no decay, <1.0 = decay)")
     parser.add_argument("--scheduler-step-size", type=int, default=1, help="Number of steps between learning rate decay")
 
@@ -468,7 +491,6 @@ def main():
         "--num_workers", type=int, default=5, help="data loader num workers"
     )
     parser.add_argument("--itr", type=int, default=1, help="experiments times")
-    # parser.add_argument("--train_epochs", type=int, default=10, help="train epochs")
     # parser.add_argument(
     #     "--batch_size", type=int, default=32, help="batch size of train input data"
     # )
@@ -530,15 +552,15 @@ def main():
 
     print("Args in experiment:")
     print(args)
-
     
-    args = parser.parse_args()
+    # Use train_epochs from args (supports both --train-epochs and --train_epochs)
+    train_epochs = getattr(args, 'train_epochs', 10)
     
     train_world_model(
         ts_args=args,
         dataset_path=args.data,
         output_dir=args.output_dir,
-        train_steps=args.train_steps,
+        train_epochs=train_epochs,
         batch_size=args.batch_size,
         horizon=args.horizon,
         lr=args.lr,

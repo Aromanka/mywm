@@ -1,7 +1,7 @@
 python finetune_wm.py \
     --data encoded_data/dataset_3.pt \
     --output-dir checkpoints/v2 \
-    --train-steps 2000 \
+    --train-epochs 10 \
     --batch-size 256 \
     --horizon 1 \
     --lr 2e-5 \
@@ -23,7 +23,6 @@ python finetune_wm.py \
     --stride 2 \
     --dropout 0.4 \
     --head_dropout 0.1 \
-    --batch_size 128 \
     --gpu 0 \
     --lr_decay 0.6 \
     --lradj decay \
@@ -32,5 +31,4 @@ python finetune_wm.py \
     --patience 3 \
     --learning_rate 0.001 \
     --pct_start 0.3 \
-    --train_epochs 10 \
     --use_norm 0
