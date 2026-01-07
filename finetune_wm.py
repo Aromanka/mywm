@@ -151,7 +151,7 @@ def compute_wm_loss(
     pred_dim = pred.shape[-1]
     pred_hat_dim = pred_hat.shape[-1]
     if pred_dim != pred_hat_dim:
-        print(f"[DEBUG]: pred_dim != pred_hat_dim, pred_dim = {pred_dim}, pred_hat_dim = {pred_hat_dim}")
+        print(f"[DEBUG]: pred_dim != pred_hat_dim, pred_shape = {pred.shape}, pred_hat_shape = {pred_hat.shape}")
         # Take the minimum dimension and truncate both
         min_dim = min(pred_dim, pred_hat_dim)
         pred = pred[..., :min_dim]
