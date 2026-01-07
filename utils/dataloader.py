@@ -143,7 +143,8 @@ class Dataset_WM(Dataset):
         print(f"[WM Dataset] Loading data from {self.data_path}")
         
         # Load dataset (TensorDict or dict)
-        dataset = torch.load(self.data_path, map_location='cpu')
+        # weights_only=False is needed for TensorDict objects
+        dataset = torch.load(self.data_path, map_location='cpu', weights_only=False)
         
         # Handle TensorDict or dict format
         if hasattr(dataset, 'keys'):
