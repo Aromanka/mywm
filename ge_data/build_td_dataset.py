@@ -312,9 +312,9 @@ def build_long_trajectory_from_record(
     
     Returns:
         metadata_long: (M, METADATA_DIM) - metadata vector for each window
-        cgm_long: (M, CGM_DIM) - sliding window of CGM values for each window
+        cgm_long: (M, CGM_DIM, 1) - sliding window of CGM values for each window
         action_long: (L, ACTION_DIM) - action vectors for each window (L = M)
-        pred_long: (L, label_len + pred_dim) - CGM values (prediction target) for each window
+        pred_long: (L, label_len + pred_dim, 1) - CGM values (prediction target) for each window
     """
     metadata_dict = record.get("metadata", {}) or {}
     cgm_data = record.get("cgm_data", []) or []
@@ -355,11 +355,12 @@ def build_long_trajectory_from_record(
         raise ValueError(f"Not enough CGM points to form sliding windows: {M_original} points, need at least {CGM_DIM}")
     
     # Build cgm_long: each row is a sliding window of CGM_DIM consecutive values
-    cgm_long = torch.zeros((M, CGM_DIM), dtype=torch.float32)
+    # Add feature dimension: (M, CGM_DIM, 1)
+    cgm_long = torch.zeros((M, CGM_DIM, 1), dtype=torch.float32)
     for i in range(M):
         # Window i contains cgm_vals[i:i+CGM_DIM]
         window_vals = cgm_vals[i:i+CGM_DIM]
-        cgm_long[i] = torch.tensor(window_vals, dtype=torch.float32)
+        cgm_long[i, :, 0] = torch.tensor(window_vals, dtype=torch.float32)
     
     # L = M (each window corresponds to one prediction)
     L = M
@@ -424,7 +425,8 @@ def build_long_trajectory_from_record(
     #   - First label_len values: overlapping with input sequence (cgm_vals[i+CGM_DIM-label_len:i+CGM_DIM])
     #   - Next pred_dim values: future predictions (cgm_vals[i+CGM_DIM:i+CGM_DIM+pred_dim])
     pred_total_dim = label_len + pred_dim
-    pred_long = torch.full((L, pred_total_dim), PRED_PAD_VALUE, dtype=torch.float32)
+    # Add feature dimension: (L, pred_total_dim, 1)
+    pred_long = torch.full((L, pred_total_dim, 1), PRED_PAD_VALUE, dtype=torch.float32)
     for i in range(L):
         # r_begin = i + CGM_DIM - label_len
         # r_end = i + CGM_DIM + pred_dim
@@ -434,12 +436,12 @@ def build_long_trajectory_from_record(
                 cgm_val = cgm_vals[idx]
                 # Ensure value is finite
                 if _is_finite(cgm_val):
-                    pred_long[i, j] = cgm_val
+                    pred_long[i, j, 0] = cgm_val
                 else:
-                    pred_long[i, j] = CGM_PAD_VALUE
+                    pred_long[i, j, 0] = CGM_PAD_VALUE
             else:
                 # Out of bounds: use padding value
-                pred_long[i, j] = CGM_PAD_VALUE
+                pred_long[i, j, 0] = CGM_PAD_VALUE
 
     # Final cleanup: Replace any remaining NaN/Inf values with appropriate padding
     # Metadata: replace NaN/Inf with padding value
@@ -469,9 +471,9 @@ def _get(obj: Any, k: str) -> torch.Tensor:
 def chunk_long_trajectory_with_metadata_cgm(
     *,
     metadata_long: torch.Tensor,  # (M, metadata_dim)
-    cgm_long: torch.Tensor,  # (M, cgm_dim)
+    cgm_long: torch.Tensor,  # (M, cgm_dim, 1)
     action_long: torch.Tensor,  # (L, act_dim)
-    pred_long: torch.Tensor,  # (L, pred_total_dim) where pred_total_dim = label_len + pred_dim
+    pred_long: torch.Tensor,  # (L, pred_total_dim, 1) where pred_total_dim = label_len + pred_dim
     chunk_transitions: int,
     stride: Optional[int] = None,
     device: Optional[torch.device] = None,
@@ -482,9 +484,9 @@ def chunk_long_trajectory_with_metadata_cgm(
 
     Output TensorDict keys and shapes:
     - metadata: (N, T, metadata_dim) float32
-    - cgm:      (N, T, cgm_dim) float32
+    - cgm:      (N, T, cgm_dim, 1) float32
     - action:   (N, T, act_dim) float32, with action[:,0]=NaN placeholder
-    - pred:     (N, T, pred_total_dim) float32, with pred[:,0]=NaN placeholder
+    - pred:     (N, T, pred_total_dim, 1) float32, with pred[:,0]=NaN placeholder
                 where pred_total_dim = label_len + pred_dim
 
     Where:
@@ -509,16 +511,19 @@ def chunk_long_trajectory_with_metadata_cgm(
 
     if metadata_long.ndim != 2:
         raise ValueError(f"metadata must be 2D (M, metadata_dim). Got {tuple(metadata_long.shape)}")
-    if cgm_long.ndim != 2:
-        raise ValueError(f"cgm must be 2D (M, cgm_dim). Got {tuple(cgm_long.shape)}")
+    if cgm_long.ndim != 3:
+        raise ValueError(f"cgm must be 3D (M, cgm_dim, 1). Got {tuple(cgm_long.shape)}")
     if action_long.ndim != 2:
         raise ValueError(f"action must be 2D (L, act_dim). Got {tuple(action_long.shape)}")
-    if pred_long.ndim != 2:
-        raise ValueError(f"pred must be 2D (L, pred_dim). Got {tuple(pred_long.shape)}")
+    if pred_long.ndim != 3:
+        raise ValueError(f"pred must be 3D (L, pred_total_dim, 1). Got {tuple(pred_long.shape)}")
 
     M, metadata_dim = metadata_long.shape
-    M_cgm, cgm_dim = cgm_long.shape
+    M_cgm, cgm_dim, cgm_feat = cgm_long.shape
     L, act_dim = action_long.shape
+    
+    if cgm_feat != 1:
+        raise ValueError(f"cgm feature dimension must be 1. Got {cgm_feat}")
     
     if M != M_cgm:
         raise ValueError(f"metadata length M={M} must match cgm length M={M_cgm}")
@@ -526,7 +531,9 @@ def chunk_long_trajectory_with_metadata_cgm(
         raise ValueError(f"Expected metadata/cgm length M to match action length L (each window has one action and one prediction): M={M}, L={L}")
     if pred_long.shape[0] != L:
         raise ValueError(f"Expected pred length L to match action length L: pred={pred_long.shape[0]}, action={L}")
-    pred_dim = pred_long.shape[1]
+    if pred_long.shape[2] != 1:
+        raise ValueError(f"pred feature dimension must be 1. Got {pred_long.shape[2]}")
+    pred_total_dim = pred_long.shape[1]
 
     K = chunk_transitions
     if L < K:
@@ -540,18 +547,18 @@ def chunk_long_trajectory_with_metadata_cgm(
         device = metadata_long.device
 
     metadata = torch.empty((num_chunks, T, metadata_dim), dtype=torch.float32, device=device)
-    cgm = torch.empty((num_chunks, T, cgm_dim), dtype=torch.float32, device=device)
+    cgm = torch.empty((num_chunks, T, cgm_dim, 1), dtype=torch.float32, device=device)
     action = torch.full((num_chunks, T, act_dim), float("nan"), dtype=torch.float32, device=device)
-    pred = torch.full((num_chunks, T, pred_dim), float("nan"), dtype=torch.float32, device=device)
+    pred = torch.full((num_chunks, T, pred_total_dim, 1), float("nan"), dtype=torch.float32, device=device)
 
     # Fill chunks
     for i in range(num_chunks):
         s = i * stride
         # metadata and cgm: (K+1, ...)
         metadata_chunk = metadata_long[s : s + K + 1]
-        cgm_chunk = cgm_long[s : s + K + 1]
+        cgm_chunk = cgm_long[s : s + K + 1]  # (K+1, cgm_dim, 1)
         act_chunk = action_long[s : s + K]  # (K, act_dim) corresponds to transitions
-        pred_chunk = pred_long[s : s + K]  # (K, pred_dim)
+        pred_chunk = pred_long[s : s + K]  # (K, pred_total_dim, 1)
 
         if metadata_chunk.shape[0] != K + 1:
             # should not happen given num_chunks formula, but keep it safe
