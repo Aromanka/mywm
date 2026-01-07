@@ -117,11 +117,11 @@ def compute_wm_loss(
         for metadata_i, cgm_i in zip(metadata[1:], cgm[1:]):
             # metadata_i = _prepare_encode_input(metadata_i)
             cgm_i = _prepare_cgm_input(cgm_i)
-            print(f"[DEBUG]: metadata_i.shape = {metadata_i.shape}, cgm_i.shape = {cgm_i.shape}")
+            # print(f"[DEBUG]: metadata_i.shape = {metadata_i.shape}, cgm_i.shape = {cgm_i.shape}")
             next_z.append(wm.encode(None, cgm_i))
-        print(f"[DEBUG]: len(next_z) = {len(next_z)}, next_z[0].shape = {next_z[0].shape}")
+        # print(f"[DEBUG]: len(next_z) = {len(next_z)}, next_z[0].shape = {next_z[0].shape}")
         next_z = torch.stack(next_z, dim=0)
-        print(f"[DEBUG]: next_z.shape = {next_z.shape}")
+        # print(f"[DEBUG]: next_z.shape = {next_z.shape}")
     
     # Latent rollout（保持原逻辑，仅编码首步）
     # metadata_0 = _prepare_encode_input(metadata[0])
@@ -130,6 +130,7 @@ def compute_wm_loss(
     dynamics_loss = 0.0
     
     for t in range(horizon):
+        print(f"[DEBUG]: z.shape = {z.shape}, next_z[t].shape = {next_z[t].shape}")
         z_next_pred = wm.next(z, act[t])
         dynamics_loss += torch.nn.functional.mse_loss(z_next_pred, next_z[t]) * (gamma ** t)
         z = z_next_pred
