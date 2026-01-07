@@ -104,7 +104,8 @@ def compute_wm_loss(
     
     def _prepare_cgm_input(x: torch.Tensor) -> torch.Tensor:
         if len(x.shape) == 2:
-            x = x.unsqueeze(1)
+            a, b = x.shape
+            x = x.reshape(a, b, 1)
         elif len(x.shape) == 3:
             a, b, c = x.shape
             x = x.reshape(a*b, c, 1)
