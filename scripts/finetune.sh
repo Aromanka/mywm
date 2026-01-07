@@ -3,7 +3,7 @@ python finetune_wm.py \
     --output-dir checkpoints/v2 \
     --train-epochs 10 \
     --batch-size 256 \
-    --horizon 1 \
+    --horizon 32 \
     --lr 2e-5 \
     --device cuda \
     --task_name finetune \
