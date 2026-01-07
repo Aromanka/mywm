@@ -74,6 +74,7 @@ def compute_wm_loss(
     cgm: torch.Tensor,
     act: torch.Tensor,
     pred: torch.Tensor,
+    pred_len:int,
     gamma: float = 0.99,
 ):
     """
@@ -131,7 +132,7 @@ def compute_wm_loss(
     dynamics_loss = 0.0
     
     for t in range(horizon):
-        print(f"[DEBUG]: z.shape = {z.shape}, next_z[t].shape = {next_z[t].shape}")
+        # print(f"[DEBUG]: z.shape = {z.shape}, next_z[t].shape = {next_z[t].shape}")
         z_next_pred = wm.next(z, act[t])
         dynamics_loss += torch.nn.functional.mse_loss(z_next_pred, next_z[t]) * (gamma ** t)
         z = z_next_pred
@@ -146,18 +147,11 @@ def compute_wm_loss(
         zs[t + 1] = wm.next(zs[t], act[t])
     
     print(f"[DEBUG]: zs.shape = {zs.shape}")
-    pred_hat = wm.predict(zs[:-1], act)
-    
-    # Ensure pred_dim matches between pred and pred_hat
-    pred_dim = pred.shape[-1]
-    pred_hat_dim = pred_hat.shape[-1]
-    if pred_dim != pred_hat_dim:
-        print(f"[DEBUG]: pred_dim != pred_hat_dim, pred_shape = {pred.shape}, pred_hat_shape = {pred_hat.shape}")
-        # Take the minimum dimension and truncate both
-        min_dim = min(pred_dim, pred_hat_dim)
-        pred = pred[..., :min_dim]
-        pred_hat = pred_hat[..., :min_dim]
-    
+    pred_hat = []
+    for t in range(horizon):
+        pred_hat.append(wm.predict(zs[t], act[t])[:, -pred_len: , :])
+    pred_hat = torch.stack(pred_hat, dim=0)
+    print(f"[DEBUG]: pred_hat.shape = {pred_hat.shape}")
 
     print(f"[DEBUG]: pred.shape = {pred.shape}, pred_hat.shape = {pred_hat.shape}")
     print(f"[DEBUG]: discount.shape = {discount.shape}, discount_mean = {discount.mean()}")

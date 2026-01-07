@@ -236,7 +236,8 @@ class WorldModel(nn.Module):
 
     def predict(self, z, _):
         pred = self.predict_head(z) # [bs, pred_len, n_vars]
-        return pred[:, -self.pred_len: , :]
+        # return pred[:, -self.pred_len: , :]
+        return pred
 
     def step(self, z, a):
         z_next = self.next(z, a)
