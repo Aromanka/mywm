@@ -221,17 +221,17 @@ class WorldModel(nn.Module):
             x,
             is_mask=False,
         )  # [batch_size * num_features, seq_len, d_model]
-        x = x.reshape(
-            batch_size, num_features, -1, self.d_model
-        )  # [batch_size, num_features, seq_len, d_model]
+        # x = x.reshape(
+        #     batch_size, num_features, -1, self.d_model
+        # )  # [batch_size, num_features, seq_len, d_model]
         print(f"[DEBUG out encode]: x.shape = {x.shape}")
         return x
 
     def next(self, z, _):
         # z: [bs, num_features, seq_len, d_model]
-        if len(z.shape) == 4:
-            batch_size, num_features, seq_len, d_model = z.shape
-            z = z.reshape(batch_size * num_features, seq_len, d_model)
+        # if len(z.shape) == 4:
+        #     batch_size, num_features, seq_len, d_model = z.shape
+        #     z = z.reshape(batch_size * num_features, seq_len, d_model)
         return self.dynamics_head(z)  # [bs, seq_len, d_model]
 
     def predict(self, z, _):
