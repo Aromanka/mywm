@@ -151,12 +151,15 @@ def compute_wm_loss(
     pred_dim = pred.shape[-1]
     pred_hat_dim = pred_hat.shape[-1]
     if pred_dim != pred_hat_dim:
+        print(f"[DEBUG]: pred_dim != pred_hat_dim, pred_dim = {pred_dim}, pred_hat_dim = {pred_hat_dim}")
         # Take the minimum dimension and truncate both
         min_dim = min(pred_dim, pred_hat_dim)
         pred = pred[..., :min_dim]
         pred_hat = pred_hat[..., :min_dim]
     
 
+    print(f"[DEBUG]: pred.shape = {pred.shape}, pred_hat.shape = {pred_hat.shape}")
+    print(f"[DEBUG]: discount.shape = {discount.shape}, discount_mean = {discount.mean()}")
     predict_loss = ((pred_hat - pred) ** 2 * discount).mean()
     print(f"[DEBUG]: discount = {discount}, discount_mean = {discount.mean()}")
     
