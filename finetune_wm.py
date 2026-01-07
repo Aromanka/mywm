@@ -109,16 +109,19 @@ def compute_wm_loss(
         if x.dim() == 2:
             # Single timestep: (batch_size, features) -> (batch_size, 1, features)
             return x.unsqueeze(1)
+        elif x.dim() == 3:
+            # Multiple timesteps: (horizon, batch_size, features) -> (horizon, batch_size, features)
+            return x
         # For multiple timesteps: return as (horizon, batch_size, features)
         return x
     
     # Compute targets: encode next observations（保持原逻辑，只编码起点和后续整体）
     with torch.no_grad():
-        metadata_next = _prepare_encode_input(metadata[1:])
-        cgm_next = _prepare_encode_input(cgm[1:])
-        print(f"[DEBUG]: metadata_next.shape = {metadata[1:].shape}, cgm_next.shape = {cgm[1:].shape}")
-        print(f"[DEBUG]: metadata_next.shape = {metadata_next.shape}, cgm_next.shape = {cgm_next.shape}")
-        next_z = wm.encode(metadata_next, cgm_next)
+        next_z = []
+        for metadata_i, cgm_i in zip(metadata[1:], cgm[1:]):
+            next_z.append(wm.encode(metadata_i, cgm_i))
+        next_z = torch.stack(next_z, dim=0)
+        print(f"[DEBUG]: next_z.shape = {next_z.shape}")
     
     # Latent rollout（保持原逻辑，仅编码首步）
     metadata_0 = _prepare_encode_input(metadata[0])
