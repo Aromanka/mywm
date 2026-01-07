@@ -49,7 +49,6 @@ def create_world_model(
     metadata_dim: int,
     cgm_dim: int,
     action_dim: int,
-    predict_dim: int,
     device: str = "cuda",
 ) -> WorldModel:
     """Create world model using mywm.world_model.WorldModel."""
@@ -62,7 +61,6 @@ def create_world_model(
     wm = WorldModel(
         metadata_dim=metadata_dim,
         cgm_dim=cgm_dim,
-        predict_dim=predict_dim,
         action_dim=action_dim,
         ts_args=ts_args,
     ).to(device)
