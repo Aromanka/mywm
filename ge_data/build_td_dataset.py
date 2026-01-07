@@ -1,46 +1,3 @@
-"""
-Convert JSONL trajectories (one full trajectory per line) into the TensorDict
-episode format described in `mywm/DATA_FORMAT.md`.
-
-Schema reference:
-- `mywm/data/字段解释_v16.json`
-
-User requirements implemented:
-- **metadata** (METADATA_DIM=fixed): Each timestep contains metadata vector extracted from
-  the JSONL record's "metadata" field. Currently returns zero tensor (placeholder).
-  
-- **cgm** (CGM_DIM=36): Each timestep contains a CGM vector of CGM_DIM dimensions.
-  - cgm[i] = CGM vector at timestamp i (repeated from single CGM value)
-  
-- **action** (ACTION_DIM=256): Each MEAL ("B"=breakfast, "L"=lunch, "D"=dinner) is ONE action.
-  Encoded as VAE latent vector (256-dim) from food images + prompt.
-  Food images are resized to 512x512 before encoding.
-  If a meal has multiple food_items with images, all images are encoded together.
-  Meals are aligned to CGM intervals: meal at time t_meal goes into interval [cgm_i, cgm_{i+1})
-  where cgm_i <= t_meal < cgm_{i+1}.
-  
-- **pred**: Aligned with actions (one prediction per transition/interval).
-  pred = future CGM values (cgm_{t+1}, cgm_{t+2}, ..., cgm_{t+pred_dim}) after executing action at time t.
-  This is the target for world model prediction. Dimension is configurable (default: 5).
-  
-- **exercise_data**: Ignored in current version.
-
-Output:
-- a single `.pt` file containing a TensorDict with keys: metadata, cgm, action, pred (term optional)
-  shaped (N, T, ...), where:
-  - N = number of chunks across all JSONL lines
-  - T = chunk_transitions + 1 (e.g., 257 for chunk_transitions=256)
-  - metadata: (N, T, METADATA_DIM)
-  - cgm: (N, T, CGM_DIM)
-  - action: (N, T, ACTION_DIM)
-  - pred: (N, T, PRED_DIM)
-
-Timeline structure:
-- Based on `cgm_data` samples (timestamp, value), which form M consecutive observations.
-- Transitions L = M - 1, each spanning interval [cgm_i, cgm_{i+1}).
-- Meals are event-driven: assigned to the CGM interval containing their timestamp.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -48,30 +5,23 @@ import json
 import math
 import os
 import sys
-import tempfile
-import time
 import traceback
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from pathlib import Path
+from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 import yaml
 import torch
 from tensordict import TensorDict  # type: ignore
-from PIL import Image
 from tqdm import tqdm
 
 _HAS_TENSORDICT = True
 
-# Import food encoder modules
-# Add project root directory to path to import food_encoder module
-# build_fwm_dataset.py is in ge_data/, so we need to go up one level to project root
+# Add project root directory to path to import utils module
 project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
-from food_encoder import ImageEncoder, SAVED_SFT_PATH, VAE_CHECKPOINT_PATH, VAE_CONFIG_PATH  # type: ignore
 from utils.data_utils import xlife_metadata_extract
 
 def load_config_from_yaml(config_path: Optional[str] = None) -> Dict[str, Any]:
@@ -139,48 +89,6 @@ def _is_finite(x: float) -> bool:
     return not (math.isnan(x) or math.isinf(x))
 
 
-def resize_image_to_512x512(image_path: str, output_path: Optional[str] = None) -> str:
-    """
-    Resize image to 512x512 (keeping aspect ratio) and save.
-    
-    Args:
-        image_path: Input image path
-        output_path: Output image path. If None, creates a temporary file.
-    
-    Returns:
-        Path to the resized image
-    """
-    if output_path is None:
-        # Create temporary file
-        temp_dir = tempfile.gettempdir()
-        base_name = os.path.basename(image_path)
-        name, ext = os.path.splitext(base_name)
-        output_path = os.path.join(temp_dir, f"resized_{name}_{os.getpid()}{ext}")
-    
-    try:
-        with Image.open(image_path) as img:
-            # Convert to RGB if needed
-            if img.mode != 'RGB':
-                img = img.convert('RGB')
-            
-            # Resize keeping aspect ratio (thumbnail)
-            img.thumbnail((512, 512), Image.Resampling.LANCZOS)
-            
-            # Create a new 512x512 image with white background
-            new_img = Image.new('RGB', (512, 512), (255, 255, 255))
-            
-            # Paste resized image in the center
-            paste_x = (512 - img.width) // 2
-            paste_y = (512 - img.height) // 2
-            new_img.paste(img, (paste_x, paste_y))
-            
-            # Save
-            new_img.save(output_path, quality=95, optimize=True)
-            return output_path
-    except Exception as e:
-        raise ValueError(f"Failed to resize image {image_path}: {e}")
-
-
 def extract_metadata(metadata_dict: Dict[str, Any], metadata_dim: int = METADATA_DIM) -> torch.Tensor:
     """
     Args:
@@ -237,142 +145,63 @@ class MealEvent:
     
     Attributes:
         ts: Datetime when the meal was consumed (date + time, e.g., "2025-07-11T12:36:00")
-        vec: Action vector (ACTION_DIM=256 dimensions) encoding the meal's VAE latent code
-        image_paths: List of image paths associated with this meal (for debugging/logging)
+        vec: Action vector (ACTION_DIM dimensions) encoding the meal's nutrition data
     """
     ts: datetime
     vec: torch.Tensor  # (ACTION_DIM,)
-    image_paths: List[str]  # For reference/debugging
 
 
 
 
 def action_vector_from_meal(
     food_items: List[Dict[str, Any]],
-    image_encoder: Optional[ImageEncoder] = None,
-    temp_dir: Optional[str] = None,
-    encoding_stats: Optional[Dict[str, Any]] = None,
-) -> Tuple[torch.Tensor, List[str]]:
+) -> torch.Tensor:
     """
-    Extract action vector from ONE MEAL (e.g., "B", "L", or "D") using VAE encoding.
+    Extract action vector from ONE MEAL (e.g., "B", "L", or "D") using nutrition data.
     
-    A meal is represented by its VAE latent code (256-dim vector) from food images + prompt.
+    A meal is represented by summing up total_nutritions from all food items.
     
     Args:
         food_items: List of food items in the meal
-        image_encoder: ImageEncoder instance for encoding images (if None, returns zero vector)
-        temp_dir: Temporary directory for resized images (if None, uses system temp)
     
     Returns:
-        Tuple of (action_vector, image_paths):
-        - action_vector: (ACTION_DIM=256,) tensor - VAE latent code
-        - image_paths: List of image paths used for encoding
+        action_vector: (ACTION_DIM,) tensor - Sum of total_nutritions from all food items
     
     IMPORTANT: Must return exactly ACTION_DIM dimensions for all records.
     """
-    if image_encoder is None:
-        # Return zero vector if encoder not available
-        print("No image encoder available, returning zero vector")
-        return torch.zeros(ACTION_DIM, dtype=torch.float32), []
+    # Initialize action vector with zeros
+    action_vec = torch.zeros(ACTION_DIM, dtype=torch.float32)
     
-    # Collect all image paths from food_items
-    image_paths: List[str] = []
-    for item in food_items or []:
-        # Try multiple possible field names for image paths
-        img_path = item.get("img_names")
-        if isinstance(img_path, str):
-            if os.path.exists(img_path):
-                image_paths.append(img_path)
-        elif isinstance(img_path, list):
-            for path in img_path:
-                if isinstance(path, str) and os.path.exists(path):
-                    image_paths.append(path)
-        # print(f"Image Path: {image_paths}, img_path: {img_path}")
-        # print("food_items")
-        # print(food_items)
-        # print("item")
-        # print(item)
+    if not food_items:
+        return action_vec
     
-    if not image_paths:
-        # No images available, return zero vector
-        # print(f"No images available: {img_path}")
-        return torch.zeros(ACTION_DIM, dtype=torch.float32), []
-
-    # print(f"Images Available: {image_paths}")
-    
-    # Resize images to 512x512
-    resized_paths: List[str] = []
-    if temp_dir is None:
-        temp_dir = tempfile.gettempdir()
-    
-    for img_path in image_paths:
+    # Sum up total_nutritions from all food items
+    for item in food_items:
+        total_nutritions = item.get("total_nutritions", [])
+        if not isinstance(total_nutritions, list):
+            continue
+        
+        # Convert nutrition list to tensor and sum
         try:
-            # Create unique temp file name
-            base_name = os.path.basename(img_path)
-            name, ext = os.path.splitext(base_name)
-            temp_path = os.path.join(temp_dir, f"resized_{name}_{os.getpid()}_{len(resized_paths)}{ext}")
-            resized_path = resize_image_to_512x512(img_path, temp_path)
-            resized_paths.append(resized_path)
-        except Exception as e:
-            print(f"[WARN] Failed to resize image {img_path}: {e}")
-            # Skip this image
+            nutrition_tensor = torch.tensor(total_nutritions, dtype=torch.float32)
+            # Ensure the tensor has the right length
+            if nutrition_tensor.shape[0] <= ACTION_DIM:
+                action_vec[:nutrition_tensor.shape[0]] += nutrition_tensor
+            else:
+                # If longer, truncate
+                action_vec += nutrition_tensor[:ACTION_DIM]
+        except (ValueError, TypeError) as e:
+            # Skip invalid nutrition data
             continue
     
-    if not resized_paths:
-        # All images failed to resize, return zero vector
-        print("All images failed to resize, returning zero vector")
-        return torch.zeros(ACTION_DIM, dtype=torch.float32), image_paths
+    # Replace NaN/Inf with padding value
+    action_vec = torch.nan_to_num(action_vec, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
     
-    # Encode images using VAE
-    try:
-        encode_start_time = time.time()
-        with torch.no_grad():
-            latent_code = image_encoder.encode_images(resized_paths, return_mu_logvar=False)
-            # latent_code shape: [batch_size, latent_dim]
-            # For a single meal, batch_size should be 1
-            if latent_code.shape[0] == 1:
-                action_vec = latent_code[0]  # [latent_dim]
-            else:
-                # If multiple images, average them
-                action_vec = latent_code.mean(dim=0)  # [latent_dim]
-            
-            # Ensure correct shape and dtype
-            if action_vec.shape[0] != ACTION_DIM:
-                # Pad or truncate if needed
-                out = torch.zeros(ACTION_DIM, dtype=torch.float32)
-                n = min(action_vec.shape[0], ACTION_DIM)
-                out[:n] = action_vec[:n]
-                action_vec = out
-            else:
-                action_vec = action_vec.to(dtype=torch.float32)
-            
-            # Replace NaN/Inf with padding value
-            action_vec = torch.nan_to_num(action_vec, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
-        
-        # Update encoding statistics
-        encode_time = time.time() - encode_start_time
-        if encoding_stats is not None:
-            encoding_stats['count'] = encoding_stats.get('count', 0) + 1
-            encoding_stats['total_time'] = encoding_stats.get('total_time', 0.0) + encode_time
-            encoding_stats['avg_time'] = encoding_stats['total_time'] / encoding_stats['count']
-            
-            # Calculate mean value of latent vector (average across all dimensions)
-            latent_mean = action_vec.mean().item()
-            encoding_stats['total_latent_mean'] = encoding_stats.get('total_latent_mean', 0.0) + latent_mean
-            encoding_stats['avg_latent_mean'] = encoding_stats['total_latent_mean'] / encoding_stats['count']
-        
-        # print(f"Encoding successful, returning action vector: {action_vec.shape}")
-        return action_vec, image_paths
-    except Exception as e:
-        print(f"[WARN] Failed to encode images: {e}")
-        return torch.zeros(ACTION_DIM, dtype=torch.float32), image_paths
+    return action_vec
 
 
 def extract_food_events(
     food_data: Dict[str, Any],
-    image_encoder: Optional[ImageEncoder] = None,
-    temp_dir: Optional[str] = None,
-    encoding_stats: Optional[Dict[str, Any]] = None,
 ) -> List[MealEvent]:
     """
     Extract meal events from food_data.
@@ -394,20 +223,17 @@ def extract_food_events(
     
     Args:
         food_data: Food data dictionary
-        image_encoder: ImageEncoder instance for encoding images
-        temp_dir: Temporary directory for resized images
     
     Returns:
         List of MealEvent, each with:
         - ts: datetime of the meal (date + time)
-        - vec: action vector (ACTION_DIM=256 dimensions) representing VAE latent code
-        - image_paths: List of image paths used for encoding
+        - vec: action vector (ACTION_DIM dimensions) representing nutrition data
     """
     events: List[MealEvent] = []
     if not isinstance(food_data, dict):
         return events
 
-    # Collect all meals to process first (for progress bar)
+    # Collect all meals to process
     meals_to_process: List[Tuple[str, str, Dict[str, Any]]] = []  # (day_str, meal_name, meal)
     for day_str, meals in food_data.items():
         if not isinstance(meals, dict):
@@ -428,37 +254,25 @@ def extract_food_events(
                 continue
             meals_to_process.append((day_str, meal_name, meal))
     
-    # Process meals with progress bar
-    total_mean = 0.0
-    count = 0
-    # pbar = tqdm(meals_to_process, desc="Encoding meals | mean: 0.0000", unit="meal")
-    # for day_str, meal_name, meal in pbar:
+    # Process meals
     for day_str, meal_name, meal in meals_to_process:
         t_str = meal.get("time", None)
         dt = datetime.strptime(f"{day_str}T{t_str}", ISO_TS)
         food_items = meal.get("food_items", []) or []
         
-        # Convert this meal to an action vector using VAE encoding
+        # Convert this meal to an action vector using nutrition data
         try:
-            vec, image_paths = action_vector_from_meal(food_items, image_encoder, temp_dir, encoding_stats)
+            vec = action_vector_from_meal(food_items)
         except Exception as e:
             # Debug: Show detailed error information
-            error_msg = f"[ERROR] Failed to encode meal {day_str} {meal_name} at {t_str}: {type(e).__name__}: {str(e)}"
+            error_msg = f"[ERROR] Failed to process meal {day_str} {meal_name} at {t_str}: {type(e).__name__}: {str(e)}"
             print(error_msg)
             # Print traceback for debugging
             traceback.print_exc()
             # Use zero vector as fallback
             vec = torch.zeros(ACTION_DIM, dtype=torch.float32)
-            image_paths = []
         
-        # Calculate mean of encoding result
-        vec_mean = vec.mean().item() if vec.numel() > 0 else 0.0
-        total_mean = (total_mean * count + vec_mean) / (count + 1)
-        count += 1
-        events.append(MealEvent(ts=dt, vec=vec, image_paths=image_paths))        
-        # Update progress bar description with current mean
-        # pbar.set_description(f"Encoding meals | mean: {total_mean:.4f}")
-    # pbar.close()
+        events.append(MealEvent(ts=dt, vec=vec))
 
     events.sort(key=lambda e: e.ts)
     return events
@@ -474,9 +288,6 @@ def _infer_act_dim(events: List[MealEvent]) -> int:
 def build_long_trajectory_from_record(
     record: Dict[str, Any],
     future_window_minutes: int = 180,
-    image_encoder: Optional[ImageEncoder] = None,
-    temp_dir: Optional[str] = None,
-    encoding_stats: Optional[Dict[str, Any]] = None,
     pred_dim: int = PRED_DIM,
     label_len: int = LABEL_LEN,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -496,9 +307,6 @@ def build_long_trajectory_from_record(
     Args:
         record: One JSONL record (dict)
         future_window_minutes: Time window for future CGM observations (unused, kept for compatibility)
-        image_encoder: ImageEncoder instance for encoding food images
-        temp_dir: Temporary directory for resized images
-        encoding_stats: Optional dict to track encoding statistics
         pred_dim: Dimension of prediction target (number of future CGM values to predict)
         label_len: Number of overlapping values in prediction (default: 0)
     
@@ -557,7 +365,7 @@ def build_long_trajectory_from_record(
     L = M
     
     # Food events -> actions aligned to CGM intervals
-    events = extract_food_events(food_data, image_encoder=image_encoder, temp_dir=temp_dir, encoding_stats=encoding_stats)
+    events = extract_food_events(food_data)
     act_dim = _infer_act_dim(events)
 
     # Build metadata vectors per window
@@ -801,23 +609,6 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     global METADATA_DIM, CGM_DIM, ACTION_DIM, PRED_DIM, LABEL_LEN
     global METADATA_PAD_VALUE, CGM_PAD_VALUE, ACTION_PAD_VALUE, PRED_PAD_VALUE
     
-    # Debug: Output current directory and path information
-    print("=" * 80)
-    print("DEBUG: Path Information")
-    print("=" * 80)
-    print(f"Current working directory (os.getcwd()): {os.getcwd()}")
-    print(f"Script file path (__file__): {__file__}")
-    print(f"Script absolute path: {os.path.abspath(__file__)}")
-    print(f"Script directory: {os.path.dirname(os.path.abspath(__file__))}")
-    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    print(f"Project root directory: {project_root}")
-    print(f"Food encoder directory: {os.path.join(project_root, 'food_encoder')}")
-    print(f"Food encoder exists: {os.path.exists(os.path.join(project_root, 'food_encoder'))}")
-    print(f"Food encoder __init__.py exists: {os.path.exists(os.path.join(project_root, 'food_encoder', '__init__.py'))}")
-    print(f"sys.path (first 5 entries): {sys.path[:5]}")
-    print("=" * 80)
-    print()
-    
     # Store current PRED_DIM and LABEL_LEN values for help text (before they might be modified)
     current_pred_dim = PRED_DIM
     current_label_len = LABEL_LEN
@@ -832,16 +623,6 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     p.add_argument("--max-lines", type=int, default=None, help="Optional limit for debugging.")
     p.add_argument("--config", type=str, default=None,
                    help=f"Path to YAML config file. Default: {_default_config_path}")
-    p.add_argument("--vision-model", type=str, default=SAVED_SFT_PATH,
-                   help="Path to vision model for image encoding.")
-    p.add_argument("--vae-config", type=str, default=VAE_CONFIG_PATH,
-                   help="Path to VAE config file.")
-    p.add_argument("--vae-checkpoint", type=str, default=VAE_CHECKPOINT_PATH,
-                   help="Path to VAE checkpoint file.")
-    p.add_argument("--device", type=str, default=None,
-                   help="Device for image encoding (cuda/cpu). Default: auto-detect.")
-    p.add_argument("--temp-dir", type=str, default=None,
-                   help="Temporary directory for resized images. Default: system temp.")
     p.add_argument("--pred-dim", type=int, default=None,
                    help=f"Dimension of prediction target (number of future CGM values). Default: from config ({current_pred_dim})")
     p.add_argument("--label-len", type=int, default=None,
@@ -869,39 +650,10 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     # Override LABEL_LEN if explicitly provided via command line
     if args.label_len is not None:
         LABEL_LEN = args.label_len
-
-    # Initialize image encoder
-    print("Initializing ImageEncoder...")
-    try:
-        image_encoder = ImageEncoder(
-            vision_model_path=args.vision_model,
-            vae_config_path=args.vae_config,
-            vae_checkpoint_path=args.vae_checkpoint,
-            device=args.device
-        )
-        print("ImageEncoder initialized successfully!")
-    except Exception as e:
-        print(f"[WARN] Failed to initialize ImageEncoder: {e}")
-        print("[WARN] Will use zero vectors for actions (no image encoding).")
-        image_encoder = None
-    
-    # Setup temp directory
-    temp_dir = args.temp_dir
-    if temp_dir is not None:
-        os.makedirs(temp_dir, exist_ok=True)
     
     episodes: List[TensorDict] = []
     bad = 0
     total = 0
-    
-    # Statistics for encoding progress tracking
-    encoding_stats: Dict[str, Any] = {
-        'count': 0, 
-        'total_time': 0.0, 
-        'avg_time': 0.0,
-        'total_latent_mean': 0.0,
-        'avg_latent_mean': 0.0
-    }
     
     # Count total lines first for progress bar
     total_lines = 0
@@ -932,9 +684,6 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                 metadata_long, cgm_long, action_long, pred_long = build_long_trajectory_from_record(
                     rec, 
                     future_window_minutes=args.future_window_minutes,
-                    image_encoder=image_encoder,
-                    temp_dir=temp_dir,
-                    encoding_stats=encoding_stats if image_encoder is not None else None,
                     pred_dim=PRED_DIM,  # Use the (possibly overridden) PRED_DIM value
                     label_len=LABEL_LEN,  # Use the (possibly overridden) LABEL_LEN value
                 )
@@ -949,15 +698,8 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                 )
                 episodes.append(td_eps)
                 
-                # Update progress bar description with encoding stats
-                if image_encoder is not None and encoding_stats['count'] > 0:
-                    avg_latent_mean = encoding_stats['avg_latent_mean']
-                    pbar.set_description(
-                        f"Processing records | Encoding: {encoding_stats['count']} meals, "
-                        f"avg: {avg_latent_mean:.4f}"
-                    )
-                else:
-                    pbar.set_description(f"Processing records | {total} records processed")
+                # Update progress bar description
+                pbar.set_description(f"Processing records | {total} records processed")
                     
             except Exception as e:
                 bad += 1
