@@ -110,12 +110,12 @@ def compute_wm_loss(
     # z = wm.encode(metadata[0], cgm[0])
     # cgm = cgm[0]
 
-    print(f"[Debug] batch_x.shape: {cgm.shape}")
-    print(f"[Debug] batch_y.shape: {pred.shape}")
-    print(f"[Debug] batch_x values: {cgm}")
-    print(f"[Debug] batch_y values: {pred}")
     pred_cgm = wm.pretrain(cgm)
-    diff_loss = torch.nn.functional.mse_loss(pred_cgm, pred)
+    print(f"[Debug] batch_x.shape: {cgm.shape}")
+    print(f"[Debug] batch_y.shape: {pred_cgm.shape}")
+    print(f"[Debug] batch_x values: {cgm}")
+    print(f"[Debug] batch_y values: {pred_cgm}")
+    diff_loss = torch.nn.functional.mse_loss(pred_cgm, cgm)
     
     total_loss = diff_loss
     
