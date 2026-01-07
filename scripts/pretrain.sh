@@ -1,5 +1,5 @@
 python pretrain_wm.py \
-    --data encoded_data/dataset_2.pt \
+    --data encoded_data/dataset_3.pt \
     --output-dir checkpoints/v2 \
     --train-steps 2000 \
     --batch-size 256 \
