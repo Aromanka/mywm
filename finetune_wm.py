@@ -556,9 +556,9 @@ def main():
     #     "--batch_size", type=int, default=32, help="batch size of train input data"
     # )
     parser.add_argument("--patience", type=int, default=3, help="early stopping patience")
-    parser.add_argument(
-        "--learning_rate", type=float, default=0.0001, help="optimizer learning rate"
-    )
+    # parser.add_argument(
+    #     "--learning_rate", type=float, default=0.0001, help="optimizer learning rate"
+    # )
     parser.add_argument("--des", type=str, default="test", help="exp description")
     parser.add_argument("--loss", type=str, default="MSE", help="loss function")
     parser.add_argument("--lradj", type=str, default="decay", help="adjust learning rate")
@@ -587,7 +587,7 @@ def main():
         "--scheduler", type=str, default="cosine", help="scheduler in diffusion"
     )
 
-    parser.add_argument("--lr_decay", type=float, default=0.5, help="learning rate decay")
+    # parser.add_argument("--lr_decay", type=float, default=0.5, help="learning rate decay")
     parser.add_argument("--mask_ratio", type=float, default=1.0, help="mask ratio")
 
     # Classification

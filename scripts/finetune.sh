@@ -1,10 +1,10 @@
 python finetune_wm.py \
     --data encoded_data/dataset_3.pt \
     --output-dir checkpoints/v2 \
-    --train-epochs 10 \
+    --train-epochs 2 \
     --batch-size 256 \
     --horizon 32 \
-    --lr 2e-5 \
+    --lr 0.0002 \
     --device cuda \
     --task_name finetune \
     --downstream_task forecast \
@@ -24,11 +24,12 @@ python finetune_wm.py \
     --dropout 0.4 \
     --head_dropout 0.1 \
     --gpu 0 \
-    --lr_decay 0.6 \
-    --lradj decay \
     --time_steps 1000 \
     --scheduler cosine \
     --patience 3 \
-    --learning_rate 0.001 \
     --pct_start 0.3 \
-    --use_norm 0
+    --use_norm 0 \
+    --scheduler_gamma 0.4 \
+    --scheduler_step_size 1
+    # --lr_decay 0.6 \
+    # --lradj decay \
