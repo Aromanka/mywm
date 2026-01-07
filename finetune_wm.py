@@ -101,17 +101,15 @@ def compute_wm_loss(
         .view((horizon, 1, 1))
     )
     
-    # Prepare inputs for encode: encode expects (batch_size, input_len, num_features)
+    # Prepare inputs for encode: add batch dimension if needed
     # For single timestep: (batch_size, features) -> (batch_size, 1, features)
-    # For multiple timesteps: (horizon, batch_size, features) -> (batch_size, horizon, features)
+    # For multiple timesteps: keep (horizon, batch_size, features) shape
     def _prepare_encode_input(x: torch.Tensor) -> torch.Tensor:
-        """Prepare input for encode method: ensure (batch_size, input_len, num_features) shape."""
+        """Prepare input for encode method: add sequence dimension for single timestep, keep shape for multiple timesteps."""
         if x.dim() == 2:
             # Single timestep: (batch_size, features) -> (batch_size, 1, features)
             return x.unsqueeze(1)
-        elif x.dim() == 3 and x.shape[0] != batch_size:
-            # Multiple timesteps: (horizon, batch_size, features) -> (batch_size, horizon, features)
-            return x.transpose(0, 1)
+        # For multiple timesteps: return as (horizon, batch_size, features)
         return x
     
     # Compute targets: encode next observations（保持原逻辑，只编码起点和后续整体）
