@@ -45,51 +45,26 @@ def load_dataset(path: str):
 
 
 def create_world_model(
+    ts_args,
     metadata_dim: int,
     cgm_dim: int,
     action_dim: int,
     predict_dim: int,
-    latent_dim: int = 512,
-    units: list = [512, 512, 512],
-    encoder_units: list = [512, 512],
     device: str = "cuda",
 ) -> WorldModel:
     """Create world model using mywm.world_model.WorldModel."""
     print(f"Creating WorldModel: metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, action_dim={action_dim}, predict_dim={predict_dim}, latent_dim={latent_dim}")
-    
-    # Default encoder config
-    encoder_cfg = {
-        "last_layer": "linear",
-        "last_layer_kwargs": {},
-    }
-    
-    # Default dynamics config
-    dynamics_cfg = {
-        "last_layer": "linear",
-        "last_layer_kwargs": {},
-    }
-    
-    # Default reward config (scalar output, no bins)
-    predict_cfg = {
-        "last_layer": "linear",
-        "last_layer_kwargs": {},
-    }
+    if ts_args.task_name != "finetune":
+        raise ValueError(f"ts_args.task_name must be 'finetune', but got {ts_args.task_name}")
+    else:
+        print(f"[DEBUG]: ts_args.task_name = {ts_args.task_name}")
     
     wm = WorldModel(
         metadata_dim=metadata_dim,
         cgm_dim=cgm_dim,
         predict_dim=predict_dim,
         action_dim=action_dim,
-        latent_dim=latent_dim,
-        units=units,
-        encoder_units=encoder_units,
-        encoder=encoder_cfg,
-        dynamics=dynamics_cfg,
-        predict=predict_cfg,
-        num_bins=None,  # Scalar reward
-        vmin=None,
-        vmax=None,
-        multitask=False,
+        ts_args=ts_args,
     ).to(device)
     
     print(f"WorldModel created with {sum(p.numel() for p in wm.parameters()):,} parameters")
@@ -118,39 +93,37 @@ def compute_wm_loss(
     Returns:
         total_loss, dynamics_loss, reward_loss
     """
-    obs = torch.cat([metadata, cgm], dim=-1)
-    horizon_full, batch_size, _ = obs.shape
+    # todo: 检查累积loss
+    # obs = torch.cat([metadata, cgm], dim=-1)
+    horizon_full, batch_size, _ = cgm.shape
     assert horizon_full >= 2, "Need at least horizon+1 observations"
     horizon = horizon_full - 1  # Actual horizon for transitions
     
     discount = (
-        (gamma ** torch.arange(horizon, device=obs.device))
+        (gamma ** torch.arange(horizon, device=cgm.device))
         .view((horizon, 1, 1))
     )
     
     # Compute targets: encode next observations
     with torch.no_grad():
-        next_z = wm.encode(metadata[1:], cgm[1:], task=None)
+        next_z = wm.encode(metadata[1:], cgm[1:])
     
     # Latent rollout
-    z = wm.encode(metadata[0], cgm[0], task=None)
+    z = wm.encode(metadata[0], cgm[0])
     dynamics_loss = 0.0
     
     for t in range(horizon):
-        z_next_pred = wm.next(z, act[t], task=None)
+        z_next_pred = wm.next(z, act[t])
         dynamics_loss += torch.nn.functional.mse_loss(z_next_pred, next_z[t]) * (gamma ** t)
         z = z_next_pred
     
-    # Reward prediction: need to reconstruct zs for reward computation
-    zs = torch.empty(horizon + 1, batch_size, next_z.shape[-1], device=obs.device)
-    zs[0] = wm.encode(metadata[0], cgm[0], task=None)
+    # prediction: need to reconstruct zs for prediction computation
+    zs = torch.empty(horizon + 1, batch_size, next_z.shape[-1], device=cgm.device)
+    zs[0] = wm.encode(metadata[0], cgm[0])
     for t in range(horizon):
-        zs[t + 1] = wm.next(zs[t], act[t], task=None)
+        zs[t + 1] = wm.next(zs[t], act[t])
     
-    pred_hat = wm.predict(zs[:-1], act, task=None)
-    # Convert to scalar if using bins
-    if wm.num_bins is not None and wm.num_bins > 1:
-        pred_hat = wm.almost_two_hot_inv(pred_hat)
+    pred_hat = wm.predict(zs[:-1], act)
     
     # Ensure pred_dim matches between pred and pred_hat
     pred_dim = pred.shape[-1]
@@ -163,6 +136,7 @@ def compute_wm_loss(
     
 
     predict_loss = ((pred_hat - pred) ** 2 * discount).mean()
+    print(f"[DEBUG]: discount = {discount}, discount_mean = {discount.mean()}")
     
     total_loss = dynamics_loss + predict_loss
     total_loss /= horizon
@@ -171,9 +145,10 @@ def compute_wm_loss(
 
 
 def train_world_model(
+    ts_args,
     dataset_path: str,
     output_dir: str,
-    pretrain_steps: int = 1000,
+    train_steps: int = 1000,
     batch_size: int = 256,
     horizon: int = 32,
     lr: float = 2e-3,
@@ -212,10 +187,7 @@ def train_world_model(
         cgm_dim=cgm_dim,
         action_dim=act_dim,
         predict_dim=pred_dim,
-        latent_dim=512,
-        units=[512, 512, 512],
-        encoder_units=[512, 512],
-        device=device,
+        ts_args=ts_args,
     )
     
     # Create buffer
@@ -273,10 +245,10 @@ def train_world_model(
     cgm_rms.update(cgm.reshape(-1, cgm_dim))
     
     # Training loop
-    print(f"\nStarting training for {pretrain_steps} steps...")
+    print(f"\nStarting training for {train_steps} steps...")
     print("=" * 80)
     
-    for step in range(pretrain_steps):
+    for step in range(train_steps):
         # Sample batch
         metadata_batch, cgm_batch, act_batch, pred_batch = buffer.sample()
         
@@ -303,7 +275,7 @@ def train_world_model(
         # Logging
         if (step + 1) % 10 == 0:
             print(
-                f"Step {step+1:5d}/{pretrain_steps} | "
+                f"Step {step+1:5d}/{train_steps} | "
                 f"Loss: {loss.item():.4f} | "
                 f"Dyn: {dyn_loss:.4f} | "
                 f"Pred: {pred_loss:.4f} | "
@@ -330,7 +302,7 @@ def train_world_model(
     final_dict = {
         "world_model": wm.state_dict(),
         "optimizer": optimizer.state_dict(),
-        "step": pretrain_steps,
+        "step": train_steps,
         "metadata_rms": metadata_rms,
         "cgm_rms": cgm_rms,
     }
