@@ -20,6 +20,7 @@ from layers.TimeDART_EncDec import (
     ClsFlattenHead,
     ARFlattenHead,
 )
+from layers.Fusion import ContextFusion
 from layers.Embed import Patch, PatchEmbedding, PositionalEncoding, TokenEmbedding_TimeDART
 
 
@@ -170,6 +171,10 @@ class WorldModel(nn.Module):
                 dropout=ts_args.head_dropout,
             )
         elif self.task_name == "finetune":
+            self.dynamics_fusion = ContextFusion(
+                act_dim=self.action_dim,
+                d_model=self.d_model
+            )
             self.dynamics_head = CausalTransformer( # z_{t} -> z_{t+1}
                 d_model=ts_args.d_model,
                 num_heads=ts_args.n_heads,
@@ -178,6 +183,10 @@ class WorldModel(nn.Module):
                 num_layers=ts_args.e_layers,
             )
 
+            self.predict_fusion = ContextFusion(
+                act_dim=self.action_dim,
+                d_model=self.d_model
+            )
             self.predict_head = FlattenHead( # z_{t} -> cgm_{t}
                 seq_len=self.seq_len,
                 d_model=ts_args.d_model,
@@ -227,18 +236,16 @@ class WorldModel(nn.Module):
         # print(f"[DEBUG out encode]: x.shape = {x.shape}")
         return x
 
-    def next(self, z, _):
-        # z: [bs, num_features, seq_len, d_model]
-        # if len(z.shape) == 4:
-        #     batch_size, num_features, seq_len, d_model = z.shape
-        #     z = z.reshape(batch_size * num_features, seq_len, d_model)
+    def next(self, z, a):
+        z = self.dynamics_fusion(z, a)
         return self.dynamics_head(z)  # [bs, seq_len, d_model]
 
     def predict(self, z, a, batch_size):
+        # a: [batch_size, act_dim]
+        z = self.predict_fusion(z, a)
         _, seq_len, d_model = z.shape   # bs * num_features, seq_len, d_model
         z = z.reshape(batch_size, -1, seq_len, d_model)
         pred = self.predict_head(z) # [bs, pred_len, n_vars]
-        # return pred[:, -self.pred_len: , :]
         return pred
 
     def step(self, z, a):
