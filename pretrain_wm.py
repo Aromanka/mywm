@@ -278,6 +278,8 @@ def train_world_model(
                 f"Grad: {grad_norm_val:.2f} | "
                 f"LR: {current_lr:.2e}"
             )
+
+            last_loss = dyn_loss
         
         # Update best loss and save best checkpoint
         current_loss = loss.item()
