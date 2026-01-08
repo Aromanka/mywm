@@ -42,188 +42,7 @@ except ImportError:
 # Import Dataset_WM and tools (same as finetune_wm.py)
 from utils.dataloader import Dataset_WM
 from utils.tools import CGMDataScaler
-
-
-def create_ts_args(
-    input_len: int = 336,
-    pred_len: int = 96,
-    d_model: int = 512,
-    n_heads: int = 8,
-    e_layers: int = 2,
-    d_layers: int = 1,
-    d_ff: int = 2048,
-    dropout: float = 0.1,
-    head_dropout: float = 0.1,
-    patch_len: int = 12,
-    stride: int = 12,
-    time_steps: int = 1000,
-    scheduler: str = "cosine",
-    task_name: str = "finetune",
-    use_norm: int = 1,
-    label_len: int = 0,  # Default to 0 (same as finetune_wm.py)
-    device: str = "cuda",
-):
-    """Create ts_args namespace for WorldModel initialization."""
-    args = SimpleNamespace()
-    args.input_len = input_len
-    args.pred_len = pred_len
-    args.d_model = d_model
-    args.n_heads = n_heads
-    args.e_layers = e_layers
-    args.d_layers = d_layers
-    args.d_ff = d_ff
-    args.dropout = dropout
-    args.head_dropout = head_dropout
-    args.patch_len = patch_len
-    args.stride = stride
-    args.time_steps = time_steps
-    args.scheduler = scheduler
-    args.task_name = task_name
-    args.use_norm = use_norm
-    args.device = device
-    args.label_len = label_len
-    return args
-
-
-def load_ts_args_from_checkpoint(checkpoint: dict, device: str = "cuda"):
-    """Load ts_args from checkpoint dictionary (aligned with finetune_wm.py save_ts_args)."""
-    if "ts_args" in checkpoint:
-        ts_args_dict = checkpoint["ts_args"]
-        # Recreate ts_args from saved dictionary
-        # Note: save_ts_args in finetune_wm.py does NOT save label_len, so use default 0
-        ts_args = create_ts_args(
-            input_len=ts_args_dict["input_len"],
-            pred_len=ts_args_dict["pred_len"],
-            d_model=ts_args_dict.get("d_model", 512),
-            n_heads=ts_args_dict.get("n_heads", 8),
-            e_layers=ts_args_dict.get("e_layers", 2),
-            d_layers=ts_args_dict.get("d_layers", 1),
-            d_ff=ts_args_dict.get("d_ff", 2048),
-            dropout=ts_args_dict.get("dropout", 0.1),
-            head_dropout=ts_args_dict.get("head_dropout", 0.1),
-            patch_len=ts_args_dict.get("patch_len", 12),
-            stride=ts_args_dict.get("stride", 12),
-            time_steps=ts_args_dict.get("time_steps", 1000),
-            scheduler=ts_args_dict.get("scheduler", "cosine"),
-            task_name=ts_args_dict.get("task_name", "finetune"),
-            use_norm=ts_args_dict.get("use_norm", 1),
-            label_len=ts_args_dict.get("label_len", 24),  # Default to 0 if not saved
-            device=device,
-        )
-        return ts_args
-    return None
-
-
-def load_world_model_from_checkpoint(
-    checkpoint_path: str,
-    metadata_dim: int = None,
-    cgm_dim: int = None,
-    action_dim: int = None,
-    pred_dim: int = None,
-    device: str = "cuda",
-    input_len: int = None,
-    pred_len: int = None,
-):
-    """Load trained world model from checkpoint (aligned with finetune_wm.py)."""
-    print(f"Loading world model from: {checkpoint_path}")
-    checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
-    
-    # Extract model state dict
-    if "world_model" in checkpoint:
-        state_dict = checkpoint["world_model"]
-    else:
-        # If checkpoint is just the state dict
-        state_dict = checkpoint
-    
-    # Try to load ts_args from checkpoint
-    ts_args = load_ts_args_from_checkpoint(checkpoint, device)
-    
-    # Try to load dimensions from checkpoint (same keys as finetune_wm.py)
-    if metadata_dim is None and "metadata_dim" in checkpoint:
-        metadata_dim = checkpoint["metadata_dim"]
-    if cgm_dim is None and "cgm_dim" in checkpoint:
-        cgm_dim = checkpoint["cgm_dim"]
-    if action_dim is None and "action_dim" in checkpoint:
-        action_dim = checkpoint["action_dim"]
-    if pred_dim is None and "pred_dim" in checkpoint:
-        pred_dim = checkpoint["pred_dim"]
-    
-    # If ts_args not found in checkpoint, create from provided/default values
-    if ts_args is None:
-        print("Warning: ts_args not found in checkpoint, using provided/default values")
-        # Use pred_dim from dataset or provided pred_len
-        if pred_len is None:
-            if pred_dim is not None:
-                pred_len = pred_dim
-            else:
-                pred_len = 96  # default
-        
-        # Infer input_len from cgm_dim if not provided
-        if input_len is None:
-            if cgm_dim is not None:
-                input_len = cgm_dim
-            else:
-                input_len = 336  # default
-        
-        ts_args = create_ts_args(
-            input_len=input_len,
-            pred_len=pred_len,
-            device=device,
-            task_name="finetune",
-            label_len=0,  # Default to 0 (same as finetune_wm.py)
-        )
-    else:
-        print("Successfully loaded ts_args from checkpoint")
-    
-    # Validate dimensions are available
-    if metadata_dim is None or cgm_dim is None or action_dim is None:
-        raise ValueError(
-            f"Missing required dimensions. Please provide metadata_dim, cgm_dim, action_dim. "
-            f"Got: metadata_dim={metadata_dim}, cgm_dim={cgm_dim}, action_dim={action_dim}"
-        )
-    
-    # Create model with same architecture as training (same as finetune_wm.py)
-    wm = WorldModel(
-        metadata_dim=metadata_dim,
-        cgm_dim=cgm_dim,
-        action_dim=action_dim,
-        ts_args=ts_args,
-    ).to(device)
-    
-    # Load state dict
-    wm.load_state_dict(state_dict)
-    wm.eval()
-    
-    print(f"World model loaded with {sum(p.numel() for p in wm.parameters()):,} parameters")
-    print(f"Model config: input_len={ts_args.input_len}, pred_len={ts_args.pred_len}, "
-          f"label_len={ts_args.label_len}, cgm_dim={cgm_dim}")
-    
-    return wm, ts_args
-
-
-def _prepare_cgm_input(x: torch.Tensor) -> torch.Tensor:
-    """
-    Prepare CGM input for encoding.
-    
-    Args:
-        x: (cgm_len,) or (batch_size, cgm_len) or (batch_size, cgm_len, 2)
-           If 2D with shape (batch_size, cgm_len), assumes only CGM feature
-           If 3D with shape (batch_size, cgm_len, 2), extracts CGM feature (index 0)
-    
-    Returns:
-        x: (batch_size, cgm_len, 1) - CGM feature only
-    """
-    if len(x.shape) == 1:
-        x = x.unsqueeze(0)  # (1, cgm_len)
-    
-    if len(x.shape) == 2:
-        # (batch_size, cgm_len) - add feature dimension
-        x = x.unsqueeze(-1)  # (batch_size, cgm_len, 1)
-    elif len(x.shape) == 3:
-        # (batch_size, cgm_len, 2) - extract CGM feature (index 0)
-        x = x[:, :, 0:1]  # (batch_size, cgm_len, 1)
-    
-    return x
+from utils.load_wm import load_world_model
 
 
 def test_forward_single_step(wm, obs_0, action_0, pred_gt):
@@ -397,45 +216,23 @@ def main():
     # Create output directory
     os.makedirs(args.output_dir, exist_ok=True)
     
-    # Load checkpoint first to get ts_args and dimensions
-    print(f"Loading checkpoint from: {args.checkpoint}")
-    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
-    
-    # Load ts_args from checkpoint
-    ts_args = load_ts_args_from_checkpoint(checkpoint, device)
-    if ts_args is None:
-        # Create ts_args from provided arguments
-        if args.input_len is None:
-            args.input_len = 336  # default
-        if args.pred_len is None:
-            args.pred_len = 96  # default
-        
-        ts_args = create_ts_args(
-            input_len=args.input_len,
-            pred_len=args.pred_len,
-            label_len=args.label_len,
-            device=device,
-            task_name="finetune",
-        )
-        print("Warning: ts_args not found in checkpoint, using provided/default values")
-    else:
-        print("Successfully loaded ts_args from checkpoint")
-        # Override label_len if provided via command line
-        if args.label_len != 0:
-            ts_args.label_len = args.label_len
-            print(f"Using label_len={ts_args.label_len} from command line argument")
-    
-    # Load dimensions from checkpoint (same keys as finetune_wm.py)
-    metadata_dim = checkpoint.get("metadata_dim", None)
-    cgm_dim = checkpoint.get("cgm_dim", None)
-    action_dim = checkpoint.get("action_dim", None)
-    pred_dim = checkpoint.get("pred_dim", None)
-    
+    # Load world model first (this will validate dimensions in checkpoint)
+    wm, ts_args = load_world_model(
+        checkpoint_path=args.checkpoint,
+        pred_len=args.pred_len if args.pred_len is not None else 24,
+        device=device,
+    )
+
+    # Override label_len if provided via command line
+    if args.label_len != 0:
+        ts_args.label_len = args.label_len
+        print(f"Using label_len={ts_args.label_len} from command line argument")
+
     # Create Dataset_WM (same as finetune_wm.py)
     print("Creating Dataset_WM (finetune mode)...")
     pred_len_for_dataset = ts_args.pred_len + ts_args.label_len
     print(f"Using pred_len={pred_len_for_dataset} for Dataset_WM (pred_len={ts_args.pred_len} + label_len={ts_args.label_len})")
-    
+
     test_dataset = Dataset_WM(
         data_path=args.data,
         mode='finetune',
@@ -445,33 +242,10 @@ def main():
         pred_len=pred_len_for_dataset,
         scale=True,  # Same as training
     )
-    
-    # Infer dimensions from dataset if not in checkpoint
-    if metadata_dim is None:
-        metadata_dim = test_dataset.metadata.shape[-1]
-    if cgm_dim is None:
-        cgm_dim = test_dataset.obs.shape[2]
-    if action_dim is None:
-        action_dim = test_dataset.action.shape[-1]
-    if pred_dim is None:
-        pred_dim = test_dataset.pred.shape[-2]
-    
-    print(f"Dimensions: metadata={metadata_dim}, cgm={cgm_dim}, action={action_dim}, pred={pred_dim}")
+
     print(f"Dataset: {test_dataset.N} episodes, {test_dataset.segments_per_episode} segments per episode")
     
-    # Load world model
-    wm, _ = load_world_model_from_checkpoint(
-        checkpoint_path=args.checkpoint,
-        metadata_dim=metadata_dim,
-        cgm_dim=cgm_dim,
-        action_dim=action_dim,
-        pred_dim=pred_dim,
-        device=device,
-        input_len=ts_args.input_len,
-        pred_len=ts_args.pred_len,
-    )
-    
-    # Use pred_len from ts_args (this is pred_dim, not pred_len_for_dataset)
+    # Use pred_len from ts_args
     pred_len = ts_args.pred_len
     
     # Get scaler from dataset (same as training)
