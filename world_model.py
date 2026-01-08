@@ -110,7 +110,7 @@ class WorldModel(nn.Module):
         self.dropout = ts_args.dropout
         self.device = ts_args.device
         self.task_name = ts_args.task_name
-        self.pred_len = ts_args.pred_len
+        self.pred_len = ts_args.pred_len+ts_args.label_len
         self.use_norm = ts_args.use_norm
         self.channel_independence = ChannelIndependence()
 
