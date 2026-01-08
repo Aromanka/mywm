@@ -196,30 +196,21 @@ def train_world_model(
     # Create iterator for DataLoader
     data_iter = iter(train_loader)
     step = 0
-
-    last_loss = 100
     
     while step < train_steps:
         try:
             # Get next batch from DataLoader
             batch = next(data_iter)
-            # Dataset_WM returns (cgm_batch, pred_batch)
-            # DataLoader with batch_size=1 adds an extra dimension, so we need to squeeze it
-            # batch is a tuple: (cgm_batch, pred_batch) where each is (1, batch_size, cgm_len, 1)
-            # cgm_batch, _ = batch  # cgm_batch: (1, batch_size, cgm_len, 1)
             cgm_batch = batch  # cgm_batch: (1, batch_size, cgm_len, 1)
             cgm_batch = cgm_batch.squeeze(0)  # Remove first dimension: (batch_size, cgm_len, 1)
             cgm_batch = cgm_batch.to(device)
-            
-            # Reshape for pretrain: (batch_size, cgm_len, 1) -> (batch_size, cgm_len)
-            # The pretrain function expects (batch_size, input_len, num_features)
-            # where num_features=1 for CGM
-            # Actually, looking at world_model.py, pretrain expects (batch_size, input_len, num_features)
-            # So (batch_size, cgm_len, 1) should be correct
-            
         except StopIteration:
             # Restart iterator if we've exhausted the dataset
             data_iter = iter(train_loader)
+            continue
+        
+        if cgm_batch.mean() > 2.3:
+            print(f"Abnormal CGM Mean: {cgm_batch.mean()}, skip this batch")
             continue
         
         # Forward pass
@@ -250,28 +241,7 @@ def train_world_model(
         step += 1
         
         # Logging
-        if step % 1 == 0:
-            if dyn_loss > last_loss * 3.5:
-                print(f"Abnormal Loss!")
-                debug_log_dir = "logs"
-                debug_log_path = os.path.join(debug_log_dir, "debug.log")
-                os.makedirs(debug_log_dir, exist_ok=True)
-                with open(debug_log_path, "a") as debug_log_f:
-                    debug_log_f.write(
-                        f"Step: {step}, "
-                        f"Loss: {loss.item():.6f}, "
-                        f"Dyn_loss: {dyn_loss:.6f}, "
-                        f"Pred_loss: {None}, "
-                        f"GradNorm: {grad_norm_val:.4f}, "
-                        f"LR: {current_lr:.5e}\n")
-                    
-                    for i in range(cgm_batch.shape[0]):
-                        cgm_arr = cgm_batch[i].detach().cpu().numpy()
-                        debug_log_f.write(
-                            f"  cgm_batch[{i}]: {np.array2string(cgm_arr, precision=3, separator=', ')}\n"
-                        )
-                input("# please check abnormal:")
-
+        if step % 10 == 0:
             print(
                 f"Step {step:5d}/{train_steps} | "
                 f"Loss: {loss.item():.4f} | "
@@ -280,8 +250,6 @@ def train_world_model(
                 f"Grad: {grad_norm_val:.2f} | "
                 f"LR: {current_lr:.2e}"
             )
-
-            last_loss = dyn_loss
         
         # Update best loss and save best checkpoint
         current_loss = loss.item()
