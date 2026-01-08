@@ -10,4 +10,5 @@ python ge_data/build_td_dataset.py \
     --metadata-pad-value 0.0 \
     --cgm-pad-value -1.0 \
     --action-pad-value 0.0 \
-    --pred-pad-value -1.0
+    --pred-pad-value -1.0 \
+    --action-decay 150
