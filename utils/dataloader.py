@@ -377,36 +377,6 @@ class Dataset_WM(Dataset):
         
         print(f"[WM Dataset] Original shape - obs: {obs.shape}, pred: {pred.shape}")
         
-        # Infer cgm_len and pred_len if not provided
-        if cgm_len is None:
-            cgm_len = cgm_dim
-        if pred_len is None:
-            # pred_total_dim = label_len + pred_dim
-            # We want pred_dim (future predictions only, excluding overlapping label_len)
-            # Strategy: pred[:, :, -pred_len:, :] should extract only future predictions
-            # Try common label_len values to infer pred_dim = pred_total_dim - label_len
-            # Common label_len values: 24, 48, 96, cgm_dim (or fractions of cgm_dim), then 0 as fallback
-            # Prefer non-zero label_len values first (more realistic)
-            candidate_label_lens = [24, 48, 96, cgm_dim // 4, cgm_dim // 2, cgm_dim, 0]
-            best_pred_len = None
-            best_label_len = None
-            # Try to find a reasonable pred_len (pred_dim) that is positive and makes sense
-            # Prefer smaller pred_len values (more realistic, as pred_dim is usually smaller than label_len + pred_dim)
-            for candidate_label_len in candidate_label_lens:
-                candidate_pred_len = pred_total_dim - candidate_label_len
-                if candidate_pred_len > 0 and candidate_pred_len <= pred_total_dim:
-                    # Prefer smaller pred_len (more realistic)
-                    if best_pred_len is None or candidate_pred_len < best_pred_len:
-                        best_pred_len = candidate_pred_len
-                        best_label_len = candidate_label_len
-            if best_pred_len is None:
-                # Fallback: assume label_len = 0, so pred_len = pred_total_dim
-                pred_len = pred_total_dim
-                print(f"[WM Dataset] Inferred pred_len={pred_len} from pred_total_dim={pred_total_dim} (assuming label_len=0)")
-            else:
-                pred_len = best_pred_len
-                print(f"[WM Dataset] Inferred pred_len={pred_len} from pred_total_dim={pred_total_dim} (assuming label_len={best_label_len})")
-        
         self.cgm_len = cgm_len
         self.pred_len = pred_len
         
@@ -414,6 +384,8 @@ class Dataset_WM(Dataset):
         if cgm_dim > cgm_len:
             obs = obs[:, :, :cgm_len, :]  # (N, T, cgm_len, 2)
         elif cgm_dim < cgm_len:
+            print(f"PADDING Triggered!")
+            raise ValueError(f"cgm_dim ({cgm_dim}) < cgm_len ({cgm_len})")
             pad_size = cgm_len - cgm_dim
             pad_tensor = torch.zeros(N, T, pad_size, 2)  # Pad with zeros for both features
             obs = torch.cat([obs, pad_tensor], dim=2)
