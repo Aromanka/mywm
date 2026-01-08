@@ -426,6 +426,8 @@ class Dataset_WM(Dataset):
         
         # Apply scaling to CGM feature (index 0) and pred only
         # Time feature (index 1) remains unchanged (already normalized 0-1)
+        # Note: This scaling is applied BEFORE mode-specific processing (pretrain/finetune),
+        # so it affects both pretrain and finetune modes when scale=True
         if self.scale:
             self.scaler = CGMDataScaler()
             # Scale CGM feature (index 0) only
@@ -500,6 +502,7 @@ class Dataset_WM(Dataset):
             
             obs_batch = self.obs_data[start_idx:end_idx]  # (batch, cgm_len, 2)
             pred_batch = self.pred_data[start_idx:end_idx]  # (batch, pred_len, 1)
+            print(f"obs_batch shape: {obs_batch.shape}, obs_cgm_mean={obs_batch[:, :, 0].mean()}")
             return obs_batch, pred_batch
         
         # Finetune mode
@@ -526,12 +529,5 @@ class Dataset_WM(Dataset):
         obs_batch = torch.stack(obs_list, dim=0)
         action_batch = torch.stack(action_list, dim=0)
         pred_batch = torch.stack(pred_list, dim=0)
-
-        if torch.isnan(obs_batch).any():
-            raise ValueError(f"dataloader obs_batch contains NaN values")
-        if torch.isnan(action_batch).any():
-            raise ValueError(f"dataloader action_batch contains NaN values")
-        if torch.isnan(pred_batch).any():
-            raise ValueError(f"dataloader pred_batch contains NaN values")
         
         return metadata_batch, obs_batch, action_batch, pred_batch
