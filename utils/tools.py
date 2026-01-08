@@ -342,14 +342,16 @@ class AggregationRebuild(torch.nn.Module):
 
 # CGM列: 均值 = 5.7495    标准差 = 1.5167
 # ID列: 均值 = 31.6900    标准差 = 19.7075
+# CGM_data_transform_dict = {
+#     'CGM': {
+#         'mean': 5.7495,
+#         'std': 1.5167
+#     }
+# }
 CGM_data_transform_dict = {
     'CGM': {
-        'mean': 5.7495,
-        'std': 1.5167
-    },
-    'ID': {
-        'mean': 31.6900,
-        'std': 19.7075
+        'mean': 7.7495,
+        'std': 2.5167
     }
 }
 
@@ -359,23 +361,17 @@ class CGMDataScaler:
         # Get mean and std for CGM and ID columns
         self.cgm_mean = CGM_data_transform_dict['CGM']['mean']
         self.cgm_std = CGM_data_transform_dict['CGM']['std']
-        self.id_mean = CGM_data_transform_dict['ID']['mean']
-        self.id_std = CGM_data_transform_dict['ID']['std']
     
     def transform(self, X):
         X = np.asarray(X)
         X_transformed = X.copy()
         X_transformed[:, 0] = (X[:, 0] - self.cgm_mean) / self.cgm_std
-        if X.shape[1] > 1:
-            X_transformed[:, 1] = (X[:, 1] - self.id_mean) / self.id_std
         return X_transformed
     
     def inverse_transform(self, X):
         X = np.asarray(X)
         X_inverse = X.copy()
         X_inverse[:, 0] = X[:, 0] * self.cgm_std + self.cgm_mean
-        if X.shape[1] > 1:
-            X_inverse[:, 1] = X[:, 1] * self.id_std + self.id_mean
         return X_inverse
 
                 
