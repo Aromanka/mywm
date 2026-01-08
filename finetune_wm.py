@@ -323,11 +323,10 @@ def train_world_model(
             
             # Update learning rate scheduler
             if scheduler is not None and step % scheduler_step_size == 0 and step>0:
-                print(f"scheduler step")
+                old_lr = optimizer.param_groups[0]['lr']
                 scheduler.step()
-            
-            # Always get current LR from optimizer to reflect actual learning rate
-            current_lr = optimizer.param_groups[0]['lr']
+                new_lr = optimizer.param_groups[0]['lr']
+                print(f"[LR Update] Step {step}: {old_lr:.2e} -> {new_lr:.2e}")
             
             # Logging
             if step % 10 == 0:
@@ -343,6 +342,9 @@ def train_world_model(
                 # Calculate remaining steps and estimated time
                 remaining_steps = total_steps - step
                 estimated_remaining_time = remaining_steps * avg_time_per_step
+                
+                # Always get current LR from optimizer to reflect actual learning rate (read at logging time)
+                current_lr = optimizer.param_groups[0]['lr']
                 
                 print(
                     f"Epoch {epoch+1}/{train_epochs} | "
