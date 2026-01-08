@@ -234,9 +234,9 @@ def train_world_model(
         # Update learning rate
         if scheduler is not None and step % scheduler_step_size == 0 and step>0:
             scheduler.step()
-            current_lr = optimizer.param_groups[0]['lr']
-        else:
-            current_lr = lr
+        
+        # Always get current LR from optimizer to reflect actual learning rate
+        current_lr = optimizer.param_groups[0]['lr']
         
         # Increment step counter
         step += 1

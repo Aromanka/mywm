@@ -382,10 +382,9 @@ def train_world_model(
                 optimizer.step()
             
             # Get current learning rate (scheduler will be updated at end of epoch)
-            if scheduler is not None:
+            if scheduler is not None and step % scheduler_step_size == 0 and step>0:
+                scheduler.step()
                 current_lr = optimizer.param_groups[0]['lr']
-            else:
-                current_lr = lr
             
             step += 1
             epoch_loss += loss.item()
