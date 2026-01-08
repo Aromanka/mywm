@@ -12,8 +12,11 @@ class ContextFusion(nn.Module):
         )
         
     def forward(self, z, a):
-        # z: [batch_size, num_features, seq_len, d_model]
+        # z: [batch_size*num_features, seq_len, d_model]
         # a: [batch_size, act_dim]
+        bsnm, seq_len, d_model = z.shape
+        bs, _ = a.shape
+        z.reshape(bs, bsnm//bs, seq_len, d_model)
         
         # 1. 计算调制参数
         # stats: [batch_size, d_model * 2]
@@ -30,12 +33,12 @@ class ContextFusion(nn.Module):
         
         # 3. 维度扩展以匹配 z (用于广播)
         # 变成 [batch_size, 1, 1, d_model]
-        # if len(z.shape)==4:
-        #     scale = scale.unsqueeze(1).unsqueeze(1)
-        #     shift = shift.unsqueeze(1).unsqueeze(1)
-        # elif len(z.shape)==3:
-        scale = scale.unsqueeze(1)
-        shift = shift.unsqueeze(1)
+        if len(z.shape)==4:
+            scale = scale.unsqueeze(1).unsqueeze(1)
+            shift = shift.unsqueeze(1).unsqueeze(1)
+        elif len(z.shape)==3:
+            scale = scale.unsqueeze(1)
+            shift = shift.unsqueeze(1)
         print(f"[DEBUG FUSION] unsqueeze scale = {scale.shape}")
         print(f"[DEBUG FUSION] unsqueeze shift = {shift.shape}")
         
