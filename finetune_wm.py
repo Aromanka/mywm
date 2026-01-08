@@ -254,22 +254,28 @@ def train_world_model(
     device: str = "cuda",
     save_interval: int = 1,
     scheduler_gamma: float = 1.0,
-    scheduler_step_size: int = 1,
+    scheduler_step_size: int = 100,
 ):
     """Train world model on preprocessed dataset."""
     
     # Setup
-    os.makedirs(output_dir, exist_ok=True)
+    pretrain_checkpoint_dir = os.path.join(output_dir, "pretrain")
+    finetune_checkpoint_dir = os.path.join(output_dir, "finetune")
+    # os.makedirs(pretrain_checkpoint_dir, exist_ok=True)
+    os.makedirs(finetune_checkpoint_dir, exist_ok=True)
     device = torch.device(device if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
     
     # Create dataset for finetune
     print("Creating Dataset_WM (finetune mode)...")
+    pred_len_for_dataset = ts_args.pred_len + ts_args.label_len
+    print(f"Using pred_len={pred_len_for_dataset} for Dataset_WM (should match --pred-dim from data generation)")
     train_dataset = Dataset_WM(
         data_path=dataset_path,
         mode='finetune',
         batch_size=batch_size,
         horizon=horizon,
+        # pred_len=pred_len_for_dataset,  # Pass pred_len to extract only future predictions (pred_dim), excluding label_len overlap
         scale=True,
     )
     # Infer dimensions from dataset
@@ -288,7 +294,8 @@ def train_world_model(
         device=device,
     )
     
-    default_pretrain_path = "./outputs/pretrain_checkpoints/ckpt_best.pth"
+    # default_pretrain_path = "./outputs/pretrain_checkpoints/ckpt_best.pth"
+    default_pretrain_path = os.path.join(pretrain_checkpoint_dir, "ckpt_best.pth")
     if os.path.exists(default_pretrain_path):
         print(f"Loading pretrain weights from default path: {default_pretrain_path}")
         wm = transfer_weights(default_pretrain_path, wm, exclude_head=True, device=device)
@@ -333,7 +340,7 @@ def train_world_model(
     training_start_time = time.time()
     last_log_time = training_start_time
     step_times = []  # Store time for each 10-step interval
-    
+
     for epoch in range(train_epochs):
         epoch_loss = 0.0
         epoch_dyn_loss = 0.0
@@ -416,11 +423,11 @@ def train_world_model(
                 
                 last_log_time = current_time
         
-        # Update learning rate scheduler at end of epoch (not per batch!)
-        if scheduler is not None:
-            scheduler.step()
-            current_lr = optimizer.param_groups[0]['lr']
-            print(f"Epoch {epoch+1} completed - Learning rate updated to: {current_lr:.2e}")
+            # Update learning rate scheduler at end of epoch (not per batch!)
+            if scheduler is not None and step % scheduler_step_size == 0 and step>0:
+                scheduler.step()
+                current_lr = optimizer.param_groups[0]['lr']
+                # print(f"Epoch {epoch+1} completed - Learning rate updated to: {current_lr:.2e}")
         
         # Epoch summary
         avg_epoch_loss = epoch_loss / num_batches_in_epoch
@@ -435,7 +442,7 @@ def train_world_model(
         
         # Save checkpoint
         if (epoch + 1) % save_interval == 0:
-            checkpoint_path = os.path.join(output_dir, f"wm_epoch_{epoch+1}.pt")
+            checkpoint_path = os.path.join(finetune_checkpoint_dir, f"wm_epoch_{epoch+1}.pt")
             checkpoint_dict = {
                 "world_model": wm.state_dict(),
                 "optimizer": optimizer.state_dict(),
@@ -454,7 +461,7 @@ def train_world_model(
             print(f"Saved checkpoint: {checkpoint_path}")
     
     # Final save
-    final_path = os.path.join(output_dir, "wm_final.pt")
+    final_path = os.path.join(finetune_checkpoint_dir, "wm_final.pt")
     final_dict = {
         "world_model": wm.state_dict(),
         "optimizer": optimizer.state_dict(),
@@ -665,9 +672,9 @@ def main():
     # )
 
     # Pre-train
-    parser.add_argument(
-        "--time_steps", type=int, default=1000, help="time steps in diffusion"
-    )
+    # parser.add_argument(
+    #     "--time_steps", type=int, default=1000, help="time steps in diffusion"
+    # )
     parser.add_argument(
         "--scheduler", type=str, default="cosine", help="scheduler in diffusion"
     )

@@ -1,6 +1,6 @@
 python finetune_wm.py \
     --data encoded_data/dataset_3.pt \
-    --output-dir checkpoints/v2 \
+    --output-dir checkpoints/v3 \
     --train-epochs 2 \
     --batch-size 256 \
     --horizon 16 \
@@ -10,8 +10,8 @@ python finetune_wm.py \
     --downstream_task forecast \
     --is_training 1 \
     --input_len 288 \
-    --label_len 60 \
-    --pred_len 36 \
+    --label_len 24 \
+    --pred_len 60 \
     --e_layers 2 \
     --enc_in 3 \
     --dec_in 3 \
@@ -24,12 +24,11 @@ python finetune_wm.py \
     --dropout 0.4 \
     --head_dropout 0.1 \
     --gpu 0 \
-    --time_steps 1000 \
     --scheduler cosine \
     --patience 3 \
     --pct_start 0.3 \
     --use_norm 0 \
-    --scheduler-gamma 0.4 \
-    --scheduler-step-size 1
+    --scheduler-gamma 0.95 \
+    --scheduler-step-size 100
     # --lr_decay 0.6 \
     # --lradj decay \

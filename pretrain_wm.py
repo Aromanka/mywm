@@ -113,14 +113,15 @@ def train_world_model(
     device: str = "cuda",
     save_interval: int = 100,
     scheduler_gamma: float = 1.0,
-    scheduler_step_size: int = 1,
+    scheduler_step_size: int = 100,
 ):
     """Train world model on preprocessed dataset."""
     
     # Setup checkpoint directory for pretrain
-    pretrain_checkpoint_dir = "./outputs/pretrain_checkpoints"
+    # pretrain_checkpoint_dir = "./outputs/pretrain_checkpoints"
+    # os.makedirs(pretrain_checkpoint_dir, exist_ok=True)
+    pretrain_checkpoint_dir = os.path.join(output_dir, "pretrain")
     os.makedirs(pretrain_checkpoint_dir, exist_ok=True)
-    os.makedirs(output_dir, exist_ok=True)
     device = torch.device(device if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
     print(f"Pretrain checkpoints will be saved to: {pretrain_checkpoint_dir}")
@@ -231,7 +232,7 @@ def train_world_model(
         optimizer.step()
         
         # Update learning rate
-        if scheduler is not None:
+        if scheduler is not None and step % scheduler_step_size == 0 and step>0:
             scheduler.step()
             current_lr = optimizer.param_groups[0]['lr']
         else:
