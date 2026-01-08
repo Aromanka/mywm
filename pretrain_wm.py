@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 import torch
+import numpy as np
 import torch.nn as nn
 from torch.nn.utils.clip_grad import clip_grad_norm_
 
@@ -273,7 +274,7 @@ def train_world_model(
                 f"Step {step:5d}/{train_steps} | "
                 f"Loss: {loss.item():.4f} | "
                 f"Dyn: {dyn_loss:.4f} | "
-                f"Pred: {pred_loss_str} | "
+                f"Pred: {None} | "
                 f"Grad: {grad_norm_val:.2f} | "
                 f"LR: {current_lr:.2e}"
             )
