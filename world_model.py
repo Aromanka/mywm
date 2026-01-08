@@ -221,7 +221,7 @@ class WorldModel(nn.Module):
     #     return self
         
     def encode(self, _, x):
-        # print(f"[DEBUG in encode]: x.shape = {x.shape}")
+        print(f"[DEBUG in encode]: x.shape = {x.shape}")
         # x = cgm
         batch_size, _, num_features = x.size()
 
@@ -236,7 +236,7 @@ class WorldModel(nn.Module):
         # x = x.reshape(
         #     batch_size, num_features, -1, self.d_model
         # )  # [batch_size, num_features, seq_len, d_model]
-        # print(f"[DEBUG out encode]: x.shape = {x.shape}")
+        print(f"[DEBUG out encode]: x.shape = {x.shape}")
         return x
 
     def next(self, z, a):
