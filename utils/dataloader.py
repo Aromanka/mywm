@@ -459,7 +459,7 @@ class Dataset_WM(Dataset):
             self.pred_data = pred_flat
             self.data_length = N * T
             
-            print(f"[WM Dataset] Pretrain prepared - cgm: {self.cgm_data.shape}, pred: {self.pred_data.shape}")
+            print(f"[WM Dataset] Pretrain prepared - obs: {self.obs_flat.shape}, pred: {self.pred_data.shape}")
             num_batches = (self.data_length + self.batch_size - 1) // self.batch_size
             print(f"[WM Dataset] Number of batches: {num_batches}")
         else:
