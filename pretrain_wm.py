@@ -41,7 +41,7 @@ def load_dataset(path: str):
     print(f"Loading dataset from: {path}")
     dataset = torch.load(path, weights_only=False)
     print(f"Dataset keys: {list(dataset.keys())}")
-    print(f"Shapes: metadata={dataset['metadata'].shape}, cgm={dataset['cgm'].shape}, action={dataset['action'].shape}, predict={dataset['pred'].shape}")
+    print(f"Shapes: metadata={dataset['metadata'].shape}, cgm={dataset['obs'].shape}, action={dataset['action'].shape}, predict={dataset['pred'].shape}")
     return dataset
 
 
@@ -127,7 +127,7 @@ def train_world_model(
     # Load dataset to infer dimensions
     dataset_raw = load_dataset(dataset_path)
     metadata = dataset_raw["metadata"]  # (N, T, metadata_dim)
-    cgm = dataset_raw["cgm"]  # (N, T, cgm_dim, 1)
+    cgm = dataset_raw["obs"]  # (N, T, cgm_dim, 1)
     action = dataset_raw["action"]  # (N, T, act_dim)
     pred = dataset_raw["pred"]  # (N, T, pred_total_dim, 1)
     

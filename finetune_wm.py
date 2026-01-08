@@ -17,6 +17,7 @@ Usage:
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 import torch
@@ -31,6 +32,7 @@ from mywm.world_model import WorldModel
 from mywm.model_utils import Ensemble
 from mywm.utils.tools import transfer_weights
 from utils.dataloader import Dataset_WM
+from utils.tools import format_time
 from torch.utils.data import DataLoader
 
 
@@ -112,6 +114,11 @@ def compute_wm_loss(
     Returns:
         total_loss, dynamics_loss, reward_loss
     """
+    # Timer checkpoint: function start
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_start = time.time()
+    
     # todo: 检查累积loss
     # obs = torch.cat([metadata, cgm], dim=-1)
     horizon_full, batch_size, _, cgm_features = cgm.shape
@@ -129,70 +136,108 @@ def compute_wm_loss(
         .view((horizon, 1, 1))
     )
     
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_after_init = time.time()
+    print(f"[TIMING] Initialization: {t_after_init - t_start:.4f}s")
     
     def _prepare_cgm_input(x: torch.Tensor) -> torch.Tensor:
         if len(x.shape) == 2:
             a, b = x.shape
             x = x.reshape(a, b, 1)
-        # elif len(x.shape) == 3:
-        #     a, b, c = x.shape
-        #     x = x.reshape(a*b, c, 1)
         return x  # (a*b, c, 1)
     
     # Compute targets: encode next observations（保持原逻辑，只编码起点和后续整体）
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_encode_start = time.time()
+    
     with torch.no_grad():
         next_z = []
         for metadata_i, cgm_i in zip(metadata[1:], cgm[1:]):
-            # metadata_i = _prepare_encode_input(metadata_i)
             cgm_i = _prepare_cgm_input(cgm_i)
-            # print(f"[DEBUG]: metadata_i.shape = {metadata_i.shape}, cgm_i.shape = {cgm_i.shape}")
             next_z.append(wm.encode(None, cgm_i))
-        # print(f"[DEBUG]: len(next_z) = {len(next_z)}, next_z[0].shape = {next_z[0].shape}")
         next_z = torch.stack(next_z, dim=0)
-        # print(f"[DEBUG]: next_z.shape = {next_z.shape}")
+    
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_encode_end = time.time()
+    print(f"[TIMING] Encode next observations (horizon={horizon}): {t_encode_end - t_encode_start:.4f}s")
     
     # Latent rollout（保持原逻辑，仅编码首步）
-    # metadata_0 = _prepare_encode_input(metadata[0])
-    cgm_0 = _prepare_cgm_input(cgm[0])
-    # print(f"[DEBUG]: cgm_0.shape = {cgm_0.shape}")
-    z = wm.encode(None, cgm_0)
-    dynamics_loss = 0.0
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_encode_0_start = time.time()
     
+    cgm_0 = _prepare_cgm_input(cgm[0])
+    z = wm.encode(None, cgm_0)
+    
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_encode_0_end = time.time()
+    print(f"[TIMING] Encode initial cgm_0: {t_encode_0_end - t_encode_0_start:.4f}s")
+    
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_dynamics_start = time.time()
+    
+    dynamics_loss = 0.0
     for t in range(horizon):
         # print(f"[DEBUG]: z.shape = {z.shape}, next_z[t].shape = {next_z[t].shape}")
         z_next_pred = wm.next(z, act[t])
         dynamics_loss += torch.nn.functional.mse_loss(z_next_pred, next_z[t]) * (gamma ** t)
         z = z_next_pred
     
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_dynamics_end = time.time()
+    print(f"[TIMING] Dynamics loss computation (horizon={horizon}): {t_dynamics_end - t_dynamics_start:.4f}s")
+    
     # prediction: need to reconstruct zs for prediction computation
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_reconstruct_zs_start = time.time()
+    
     zs = torch.empty(horizon + 1, batch_size*cgm_features, next_z.shape[-2], next_z.shape[-1], device=cgm.device)
     z_encoded_0 = wm.encode(None, cgm_0)
     zs[0] = z_encoded_0
     for t in range(horizon):
         zs[t + 1] = wm.next(zs[t], act[t])
     
-    # print(f"[DEBUG]: zs.shape = {zs.shape}")
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_reconstruct_zs_end = time.time()
+    print(f"[TIMING] Reconstruct zs (horizon={horizon}): {t_reconstruct_zs_end - t_reconstruct_zs_start:.4f}s")
+    
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_predict_start = time.time()
+    
     pred_hat = []
     for t in range(horizon):
-        # print(f"[DEBUG predict]: act[t] = {act[t].shape}, act[t].min()={act[t].min().item()}, act[t].max()={act[t].max().item()}, act[t].mean()={act[t].mean().item()}, act[t].std()={act[t].std().item()}")
         pred_t = wm.predict(zs[t], act[t], batch_size)[:, -pred_len: , 0].squeeze(-1)
-        # print(f"[DEBUG] t={t}, pred_t = {pred_t.shape}, pred_t.min() = {pred_t.min().item()}, pred_t.max() = {pred_t.max().item()}, pred_t.mean() = {pred_t.mean().item()}, pred_t.std() = {pred_t.std().item()}")
         pred_hat.append(pred_t)
     pred_hat = torch.stack(pred_hat, dim=0)
 
-    # print(f"[DEBUG]: pred.shape = {pred.shape}, pred_hat.shape = {pred_hat.shape}")
-    # print(f"[DEBUG]: discount.shape = {discount.shape}, discount_mean = {discount.mean()}")
-    # Debug print pred_hat and pred[1:] statistics (min, max, mean, std)
-    # def print_tensor_stats(name, tensor):
-    #     print(f"[DEBUG] {name}: shape={tensor.shape}, min={tensor.min().item():.6f}, max={tensor.max().item():.6f}, mean={tensor.mean().item():.6f}, std={tensor.std().item():.6f}")
-
-    # print_tensor_stats("pred_hat", pred_hat)
-    # print_tensor_stats("pred[1:]", pred[1:])
     predict_loss = ((pred_hat - pred[1:]) ** 2 * discount).mean()
     # print(f"[DEBUG]: discount = {discount}, discount_mean = {discount.mean()}")
     
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_predict_end = time.time()
+    print(f"[TIMING] Prediction computation (horizon={horizon}): {t_predict_end - t_predict_start:.4f}s")
+    
     total_loss = dynamics_loss + predict_loss
     total_loss /= horizon
+    
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    t_end = time.time()
+    print(f"[TIMING] Total compute_wm_loss time: {t_end - t_start:.4f}s")
+    print(f"[TIMING] Breakdown - Encode: {t_encode_end - t_encode_start:.4f}s, "
+          f"Dynamics: {t_dynamics_end - t_dynamics_start:.4f}s, "
+          f"Reconstruct zs: {t_reconstruct_zs_end - t_reconstruct_zs_start:.4f}s, "
+          f"Predict: {t_predict_end - t_predict_start:.4f}s")
     
     return total_loss, dynamics_loss / horizon, predict_loss.item() / horizon
 
@@ -284,6 +329,10 @@ def train_world_model(
     print("=" * 80)
     
     step = 0
+    # Timing variables
+    training_start_time = time.time()
+    last_log_time = training_start_time
+    step_times = []  # Store time for each 10-step interval
     
     for epoch in range(train_epochs):
         epoch_loss = 0.0
@@ -339,6 +388,19 @@ def train_world_model(
             
             # Logging
             if step % 10 == 0:
+                # Calculate timing
+                current_time = time.time()
+                elapsed_since_last = current_time - last_log_time
+                step_times.append(elapsed_since_last)
+                
+                # Calculate average time per 10 steps
+                avg_time_per_10steps = sum(step_times) / len(step_times) if step_times else elapsed_since_last
+                avg_time_per_step = avg_time_per_10steps / 10.0
+                
+                # Calculate remaining steps and estimated time
+                remaining_steps = total_steps - step
+                estimated_remaining_time = remaining_steps * avg_time_per_step
+                
                 print(
                     f"Epoch {epoch+1}/{train_epochs} | "
                     f"Step {step:5d}/{total_steps} | "
@@ -346,8 +408,13 @@ def train_world_model(
                     f"Dyn: {dyn_loss:.4f} | "
                     f"Pred: {pred_loss:.4f} | "
                     f"Grad: {grad_norm_val:.2f} | "
-                    f"LR: {current_lr:.2e}"
+                    f"LR: {current_lr:.2e} | "
+                    f"Time: {format_time(elapsed_since_last)}/10steps | "
+                    f"Avg: {format_time(avg_time_per_step)}/step | "
+                    f"ETA: {format_time(estimated_remaining_time)}"
                 )
+                
+                last_log_time = current_time
         
         # Update learning rate scheduler at end of epoch (not per batch!)
         if scheduler is not None:

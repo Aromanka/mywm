@@ -2,15 +2,15 @@ python finetune_wm.py \
     --data encoded_data/dataset_3.pt \
     --output-dir checkpoints/v2 \
     --train-epochs 2 \
-    --batch-size 128 \
-    --horizon 32 \
+    --batch-size 256 \
+    --horizon 16 \
     --lr 2e-5 \
     --device cuda \
     --task_name finetune \
     --downstream_task forecast \
     --is_training 1 \
     --input_len 288 \
-    --label_len 24 \
+    --label_len 60 \
     --pred_len 36 \
     --e_layers 2 \
     --enc_in 3 \

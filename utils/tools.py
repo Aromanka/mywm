@@ -377,3 +377,19 @@ class CGMDataScaler:
         if X.shape[1] > 1:
             X_inverse[:, 1] = X[:, 1] * self.id_std + self.id_mean
         return X_inverse
+
+                
+# Format time strings
+def format_time(seconds):
+    """Format seconds to human-readable time string."""
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    elif seconds < 3600:
+        minutes = int(seconds // 60)
+        secs = seconds % 60
+        return f"{minutes}m {secs:.1f}s"
+    else:
+        hours = int(seconds // 3600)
+        minutes = int((seconds % 3600) // 60)
+        secs = seconds % 60
+        return f"{hours}h {minutes}m {secs:.1f}s"
