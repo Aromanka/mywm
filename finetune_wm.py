@@ -159,7 +159,7 @@ def compute_wm_loss(
         z = z_next_pred
     
     # prediction: need to reconstruct zs for prediction computation
-    zs = torch.empty(horizon + 1, batch_size, next_z.shape[-2], next_z.shape[-1], device=cgm.device)
+    zs = torch.empty(horizon + 1, batch_size*cgm_features, next_z.shape[-2], next_z.shape[-1], device=cgm.device)
     z_encoded_0 = wm.encode(None, cgm_0)
     zs[0] = z_encoded_0
     for t in range(horizon):
