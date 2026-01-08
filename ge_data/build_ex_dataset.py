@@ -128,137 +128,201 @@ def evaluate_single_glucose(glucose: float) -> float:
 
 
 @dataclass(frozen=True)
-class MealEvent:
+class ExEvent:
     """
-    Represents ONE meal action (e.g., breakfast "B", lunch "L", or dinner "D").
+    Represents ONE exercise action (e.g., aerobic exercise, strength training, etc.).
     
     Attributes:
-        ts: Datetime when the meal was consumed (date + time, e.g., "2025-07-11T12:36:00")
-        vec: Action vector (ACTION_DIM dimensions) encoding the meal's nutrition data
+        ts: Datetime when the exercise was performed (date + time, e.g., "2025-07-11T12:36:00")
+        vec: Action vector (ACTION_DIM dimensions) encoding the exercise's data
     """
     ts: datetime
     vec: torch.Tensor  # (ACTION_DIM,)
 
 
-def action_vector_from_meal(
-    food_items: List[Dict[str, Any]],
+def action_vector_from_exercise(
+    exercise_list: List[Any],
 ) -> torch.Tensor:
     """
-    Extract action vector from ONE MEAL (e.g., "B", "L", or "D") using nutrition data.
-    
-    A meal is represented by summing up total_nutritions from all food items.
-    
-    Args:
-        food_items: List of food items in the meal
-    
-    Returns:
-        action_vector: (ACTION_DIM,) tensor - Sum of total_nutritions from all food items
-    
-    IMPORTANT: Must return exactly ACTION_DIM dimensions for all records.
+    "2025-07-10": [
+			[
+				"2025-07-10",
+				"起始时间hh:mm:ss",
+				"结束时间hh:mm:ss",
+				"碎片化运动"
+			]
+		],
+		"2025-07-25": [
+			[
+				"2025-07-25",
+				"19:11:00",
+				"19:14:40",
+				"腹肌/背肌训练",
+				8,
+				23,
+				NaN,
+				15,
+				9.14
+			]
+		],
+		"2025-07-27": [
+			[
+				"2025-07-27",
+				"14:50:00",
+				"15:22:00",
+				"磁控车",
+				"运动时间（有误差，不使用）",
+				"距离",
+				"速度",
+				"坡度",
+				"阻力",
+				"能量消耗（cal）"
+			],
+			[
+				"2025-07-27",
+				"11:16:00",
+				"11:21:00",
+				"踢腿/勾腿训练",
+				"档位",
+				"重量",
+				"组数",
+				"次数",
+				"能量消耗（cal）"
+			]
+		]
     """
-    # Initialize action vector with zeros
-    action_vec = torch.zeros(ACTION_DIM, dtype=torch.float32)
+    # Initialize action vector
+    action_vec = []
     
-    if not food_items:
-        return action_vec
-    
-    # Sum up total_nutritions from all food items
-    for item in food_items:
-        total_nutritions = item.get("total_nutritions", [])
-        if not isinstance(total_nutritions, list):
-            continue
+    if not exercise_list or len(exercise_list) < 4:
+        return torch.zeros(ACTION_DIM, dtype=torch.float32)
         
-        # Convert nutrition list to tensor and sum
-        try:
-            nutrition_tensor = torch.tensor(total_nutritions, dtype=torch.float32)[2:]
-            # Replace NaN/Inf in nutrition_tensor before adding to action_vec
-            nutrition_tensor = torch.nan_to_num(nutrition_tensor, nan=0.0, posinf=0.0, neginf=0.0)
-            # Ensure the tensor has the right length
-            if nutrition_tensor.shape[0] <= ACTION_DIM:
-                action_vec[:nutrition_tensor.shape[0]] += nutrition_tensor
+    affine_dict = {
+        1: ["车", "跑步", "跳绳"],  # 有氧
+        2: ["腿", "卧推", "肌"],  # 无氧
+        3: ["碎", "标准"]   # 混合
+    }
+    
+    # Convert exercise list to action vector
+    try:
+        ex_type = 3     # dim 0, default to mixed
+        if len(exercise_list) > 3 and isinstance(exercise_list[3], str):
+            ex_type_str = exercise_list[3]
+            for ex_id, ex_namelists in affine_dict.items():
+                flag = False
+                for ex_name in ex_namelists:
+                    if ex_name in ex_type_str:
+                        ex_type = ex_id
+                        flag = True
+                        break
+                if flag:
+                    break
+        action_vec.append(ex_type) # action[0]
+
+        # Calculate duration from start and end time
+        duration = 5.0  # default duration in minutes
+        if len(exercise_list) > 2:
+            start_time_str = str(exercise_list[1]).split('T')[-1] if isinstance(exercise_list[1], str) else None
+            end_time_str = str(exercise_list[2]).split('T')[-1] if isinstance(exercise_list[2], str) else None
+            
+            if start_time_str and end_time_str:
+                try:
+                    # Parse time strings (format: "HH:MM:SS")
+                    start_parts = start_time_str.split(':')
+                    end_parts = end_time_str.split(':')
+                    if len(start_parts) >= 2 and len(end_parts) >= 2:
+                        start_hour = int(start_parts[0])
+                        start_min = int(start_parts[1])
+                        start_sec = int(start_parts[2]) if len(start_parts) > 2 else 0
+                        end_hour = int(end_parts[0])
+                        end_min = int(end_parts[1])
+                        end_sec = int(end_parts[2]) if len(end_parts) > 2 else 0
+                        
+                        start_total_sec = start_hour * 3600 + start_min * 60 + start_sec
+                        end_total_sec = end_hour * 3600 + end_min * 60 + end_sec
+                        duration = max((end_total_sec - start_total_sec) / 60.0, 5.0)
+                except (ValueError, IndexError):
+                    duration = 5.0
+        action_vec.append(duration) # action[1]
+
+        # Fill remaining action dimensions
+        for i in range(2, ACTION_DIM-1):
+            if i+1 < len(exercise_list):
+                action_vec.append(_safe_float(exercise_list[i+1]))
             else:
-                # If longer, truncate
-                action_vec += nutrition_tensor[:ACTION_DIM]
-        except (ValueError, TypeError) as e:
-            # Skip invalid nutrition data
-            continue
+                action_vec.append(-1.0)
+        action_vec.append(0.0)  # Last dimension for decay value
+    except (ValueError, TypeError, IndexError) as e:
+        return torch.zeros(ACTION_DIM, dtype=torch.float32)
     
-    # Replace NaN/Inf with padding value
+    # Ensure action_vec has exactly ACTION_DIM elements
+    while len(action_vec) < ACTION_DIM:
+        action_vec.append(0.0)
+    action_vec = action_vec[:ACTION_DIM]
+    
+    action_vec = torch.tensor(action_vec, dtype=torch.float32)
     action_vec = torch.nan_to_num(action_vec, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
-    
     return action_vec
 
 
-def extract_food_events(
-    food_data: Dict[str, Any],
-) -> List[MealEvent]:
+def extract_exercise_events(
+    ex_data: Dict[str, Any],
+) -> List[ExEvent]:
     """
-    Extract meal events from food_data.
-    
-    Each meal ("B"=breakfast, "L"=lunch, "D"=dinner) becomes ONE action event.
-    
-    food_data structure:
-      {
-        "2025-07-11": {
-          "L": {"time": "12:36:00", "food_items": [...]},
-          "D": {"time": "19:01:00", "food_items": [...]},
-        },
-        "2025-07-12": {
-          "B": {"time": "08:20:00", "food_items": [...]},
-          ...
-        },
+    "exercise_data": {
+		"2025-07-10": [
+			[
+				"2025-07-10",
+				"起始时间hh:mm:ss",
+				"结束时间hh:mm:ss",
+				"ex_type",
+                etc....
+			]
+		],
         ...
-      }
-    
-    Args:
-        food_data: Food data dictionary
-    
+    }
     Returns:
-        List of MealEvent, each with:
-        - ts: datetime of the meal (date + time)
-        - vec: action vector (ACTION_DIM dimensions) representing nutrition data
+        List of ExEvent, each with:
+        - ts: datetime of the exercise (date + time)
+        - vec: action vector (ACTION_DIM dimensions) representing exercise data
     """
-    events: List[MealEvent] = []
-    if not isinstance(food_data, dict):
+    events: List[ExEvent] = []
+    if not isinstance(ex_data, dict):
         return events
 
-    # Collect all meals to process
-    meals_to_process: List[Tuple[str, str, Dict[str, Any]]] = []  # (day_str, meal_name, meal)
-    for day_str, meals in food_data.items():
-        if not isinstance(meals, dict):
+    # Collect all exercises to process
+    ex_to_process = []  # (day_str, exercise)
+    for day_str, exs in ex_data.items():
+        if not isinstance(exs, list):
             continue
-        for meal_name, meal in meals.items():  # meal_name: "B", "L", "D", etc.
-            if not isinstance(meal, dict):
+        for ex in exs:  # ex: exercise list
+            if not isinstance(ex, list):
                 continue
-            t_str = meal.get("time", None)
-            if not isinstance(t_str, str):
-                continue
-            # expected "hh:mm:ss"
-            try:
-                dt = datetime.strptime(f"{day_str}T{t_str}", ISO_TS)
-            except ValueError:
-                continue
-            food_items = meal.get("food_items", []) or []
-            if not isinstance(food_items, list) or len(food_items) == 0:
-                continue
-            meals_to_process.append((day_str, meal_name, meal))
+            ex_to_process.append((day_str, ex))
     
-    # Process meals
-    for day_str, meal_name, meal in meals_to_process:
-        t_str = meal.get("time", None)
-        dt = datetime.strptime(f"{day_str}T{t_str}", ISO_TS)
-        food_items = meal.get("food_items", []) or []
-        
-        # Convert this meal to an action vector using nutrition data
+    # Process exercises
+    for day_str, ex in ex_to_process:
+        if len(ex) < 2:
+            continue
         try:
-            vec = action_vector_from_meal(food_items)
-        except Exception as e:
-            error_msg = f"[ERROR] Failed to process meal {day_str} {meal_name} at {t_str}: {type(e).__name__}: {str(e)}"
-            print(error_msg)
-            traceback.print_exc()
-            vec = torch.zeros(ACTION_DIM, dtype=torch.float32)
-        
-        events.append(MealEvent(ts=dt, vec=vec))
+            # Extract start time from exercise list
+            start_time_str = str(ex[1])
+            # Remove 'T' prefix if present (e.g., "T19:11:00" -> "19:11:00")
+            if 'T' in start_time_str:
+                ptime = start_time_str.split('T')[-1]
+            else:
+                ptime = start_time_str
+            
+            # Parse datetime
+            dt = datetime.strptime(f"{day_str}T{ptime}", ISO_TS)
+            vec = action_vector_from_exercise(ex)
+            
+            # Only add event if vector is valid (not empty)
+            if vec.numel() > 0:
+                events.append(ExEvent(ts=dt, vec=vec))
+        except (ValueError, IndexError, TypeError) as e:
+            # Skip invalid exercise entries
+            continue
 
     events.sort(key=lambda e: e.ts)
     return events
@@ -302,7 +366,7 @@ def build_long_trajectory_from_record(
     sleep_data = record.get("sleep_data", {}) or {}
     steps_data = record.get("steps_data", {}) or {}
     heart_rate_data = record.get("heart_rate_data", {}) or {}
-    food_data = record.get("food_data", {}) or {}
+    exercise_data = record.get("exercise_data", {}) or {}
     subject_id = record.get("subject_id", None)
 
     # Parse CGM points
@@ -356,8 +420,8 @@ def build_long_trajectory_from_record(
     # L = M (each window corresponds to one prediction)
     L = M
     
-    # Food events -> actions aligned to CGM intervals
-    events = extract_food_events(food_data)
+    # Exercise events -> actions aligned to CGM intervals
+    events = extract_exercise_events(exercise_data)
     act_dim = ACTION_DIM
     print(f"[DEBUG] find {len(events)} events for subject {subject_id}.")
 
@@ -366,10 +430,10 @@ def build_long_trajectory_from_record(
     metadata_vec = extract_metadata(metadata_dict, metadata_dim=METADATA_DIM)
     metadata_long = metadata_vec.unsqueeze(0).repeat(M, 1)  # (M, METADATA_DIM)
 
-    # Initialize action_long as zeros; we'll assign meal vectors to their corresponding windows.
+    # Initialize action_long as zeros; we'll assign exercise vectors to their corresponding windows.
     action_long = torch.zeros((L, act_dim), dtype=torch.float32)
 
-    # ========== Time Alignment: Meals → CGM Windows ==========
+    # ========== Time Alignment: Exercises → CGM Windows ==========
     # Timeline structure with sliding windows:
     #   Window 0: [cgm_0, cgm_1, ..., cgm_{CGM_DIM-1}] -> pred: [cgm_{CGM_DIM}, ..., cgm_{CGM_DIM+pred_dim-1}]
     #   Window 1: [cgm_1, cgm_2, ..., cgm_{CGM_DIM}]   -> pred: [cgm_{CGM_DIM+1}, ..., cgm_{CGM_DIM+pred_dim}]
@@ -378,12 +442,12 @@ def build_long_trajectory_from_record(
     #
     # Each window i spans from cgm_times[i] to cgm_times[i+CGM_DIM-1]
     # The action a_i represents what happened during the window period [cgm_times[i], cgm_times[i+CGM_DIM-1]]
-    # For each window, we find all meals in [cgm_times[i], cgm_times[i+CGM_DIM-1]) and use the LAST one.
+    # For each window, we find all exercises in [cgm_times[i], cgm_times[i+CGM_DIM-1]) and use the LAST one.
     #
-    # Strategy: For each window, find the last meal event that falls within the window period.
+    # Strategy: For each window, find the last exercise event that falls within the window period.
     valid_events = np.zeros(len(events))
     if events:
-        # For each window i, find meals in [cgm_times[i], cgm_times[i+CGM_DIM-1]]
+        # For each window i, find exercises in [cgm_times[i], cgm_times[i+CGM_DIM-1]]
         for i in range(L):
             window_start = cgm_times[i]
             window_end = cgm_times[i + CGM_DIM - 1]
@@ -410,12 +474,6 @@ def build_long_trajectory_from_record(
                 # Ensure v has at least one element before accessing v[-1]
                 if v.numel() > 0:
                     v[-1] = decay_value
-                # if v.numel() < act_dim:
-                #     # Should not happen if action_vector_from_meal always returns ACTION_DIM
-                #     tmp = torch.zeros((act_dim,), dtype=torch.float32)
-                #     tmp[: v.numel()] = v
-                #     v = tmp
-                # Assign the last meal vector to this window
                 action_long[i] = v.to(dtype=torch.float32)
 
     print(f"[DEBUG] find {valid_events.sum()} valid events for {subject_id}")
