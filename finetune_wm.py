@@ -129,8 +129,10 @@ def compute_wm_loss(
             a, b = x.shape
             x = x.reshape(a, b, 1)
         elif len(x.shape) == 3:
+            print(f"[DEBUG _prepare_cgm_input] in x = {x.shape}")
             a, b, c = x.shape
             x = x.reshape(a*b, c, 1)
+            print(f"[DEBUG _prepare_cgm_input] out x = {x.shape}")
         elif len(x.shape) == 4:
             print(f"[DEBUG _prepare_cgm_input] in x = {x.shape}")
             a, b, c, d = x.shape
