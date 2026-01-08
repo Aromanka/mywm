@@ -386,14 +386,14 @@ class Dataset_WM(Dataset):
         self.cgm_len = cgm_len
         
         # Slice or pad cgm to desired length
-        if cgm_dim > cgm_len:
-            obs = obs[:, :, :cgm_len, :]  # (N, T, cgm_len, 2)
-        elif cgm_dim < cgm_len:
-            print(f"PADDING Triggered!")
-            raise ValueError(f"cgm_dim ({cgm_dim}) < cgm_len ({cgm_len})")
-            pad_size = cgm_len - cgm_dim
-            pad_tensor = torch.zeros(N, T, pad_size, 2)  # Pad with zeros for both features
-            obs = torch.cat([obs, pad_tensor], dim=2)
+        # if cgm_dim > cgm_len:
+        #     obs = obs[:, :, :cgm_len, :]  # (N, T, cgm_len, 2)
+        # elif cgm_dim < cgm_len:
+        #     print(f"PADDING Triggered!")
+        #     raise ValueError(f"cgm_dim ({cgm_dim}) < cgm_len ({cgm_len})")
+            # pad_size = cgm_len - cgm_dim
+            # pad_tensor = torch.zeros(N, T, pad_size, 2)  # Pad with zeros for both features
+            # obs = torch.cat([obs, pad_tensor], dim=2)
         
         # Process pred only if pred_len is not None
         if pred_len is not None:
