@@ -16,11 +16,12 @@ class ContextFusion(nn.Module):
         # a: [batch_size, act_dim]
         bsnm, seq_len, d_model = z.shape
         bs, _ = a.shape
+        print(f"[DEBUG FUSION] input z = {z.shape}")
         z = z.reshape(bs, bsnm//bs, seq_len, d_model)
         
         # 1. 计算调制参数
         # stats: [batch_size, d_model * 2]
-        print(f"[DEBUG FUSION] input z = {z.shape}")
+        print(f"[DEBUG FUSION] reshaped z = {z.shape}")
         print(f"[DEBUG FUSION] input a = {a.shape}")
         stats = self.act_mlp(a)
         print(f"[DEBUG FUSION] compute stats = {stats.shape}")
