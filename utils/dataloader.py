@@ -485,7 +485,7 @@ class Dataset_WM(Dataset):
             end_idx = min(start_idx + self.batch_size, self.data_length)
             
             obs_batch = self.obs_data[start_idx:end_idx]  # (batch, cgm_len, 2)
-            print(f"obs_batch shape: {obs_batch.shape}, obs_cgm_mean={obs_batch[:, :, 0].mean()}")
+            # print(f"obs_batch shape: {obs_batch.shape}, obs_cgm_mean={obs_batch[:, :, 0].mean()}")
             
             if self.pred_data is not None:
                 pred_batch = self.pred_data[start_idx:end_idx]  # (batch, pred_len, 1)
