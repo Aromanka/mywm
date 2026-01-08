@@ -117,6 +117,12 @@ def compute_wm_loss(
     horizon_full, batch_size, _, cgm_features = cgm.shape
     assert horizon_full >= 2, "Need at least horizon+1 observations"
     horizon = horizon_full - 1  # Actual horizon for transitions
+    if torch.isnan(cgm).any():
+        raise ValueError(f"cgm contains NaN values")
+    if torch.isnan(act).any():
+        raise ValueError(f"cgm contains NaN values")
+    if torch.isnan(pred).any():
+        raise ValueError(f"cgm contains NaN values")
     
     discount = (
         (gamma ** torch.arange(horizon, device=cgm.device))
@@ -170,7 +176,7 @@ def compute_wm_loss(
     for t in range(horizon):
         # print(f"[DEBUG predict]: act[t] = {act[t].shape}, act[t].min()={act[t].min().item()}, act[t].max()={act[t].max().item()}, act[t].mean()={act[t].mean().item()}, act[t].std()={act[t].std().item()}")
         pred_t = wm.predict(zs[t], act[t], batch_size)[:, -pred_len: , 0].squeeze(-1)
-        print(f"[DEBUG] t={t}, pred_t = {pred_t.shape}, pred_t.min() = {pred_t.min().item()}, pred_t.max() = {pred_t.max().item()}, pred_t.mean() = {pred_t.mean().item()}, pred_t.std() = {pred_t.std().item()}")
+        # print(f"[DEBUG] t={t}, pred_t = {pred_t.shape}, pred_t.min() = {pred_t.min().item()}, pred_t.max() = {pred_t.max().item()}, pred_t.mean() = {pred_t.mean().item()}, pred_t.std() = {pred_t.std().item()}")
         pred_hat.append(pred_t)
     pred_hat = torch.stack(pred_hat, dim=0)
 
