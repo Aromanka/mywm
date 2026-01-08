@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 import torch
+import numpy as np
 from tensordict import TensorDict  # type: ignore
 from tqdm import tqdm
 
@@ -378,6 +379,7 @@ def build_long_trajectory_from_record(
     # For each window, we find all meals in [cgm_times[i], cgm_times[i+CGM_DIM-1]) and use the LAST one.
     #
     # Strategy: For each window, find the last meal event that falls within the window period.
+    valid_events = np.zeros(len(events))
     if events:
         # For each window i, find meals in [cgm_times[i], cgm_times[i+CGM_DIM-1]]
         for i in range(L):
@@ -386,7 +388,8 @@ def build_long_trajectory_from_record(
             
             # Find all events in this window period
             events_in_window = []
-            for ev in events:
+            for idx, ev in enumerate(events):
+                valid_events[idx] = 1
                 if window_start <= ev.ts <= window_end:
                     events_in_window.append(ev)
             
@@ -407,6 +410,8 @@ def build_long_trajectory_from_record(
                 #     v = tmp
                 # Assign the last meal vector to this window
                 action_long[i] = v.to(dtype=torch.float32)
+
+    print(f"[DEBUG] find {valid_events.sum()} valid events for {subject_id}")
 
     # ========== Prediction Target: Future CGM Values ==========
     # Following dataloader.py logic (lines 100-111):
