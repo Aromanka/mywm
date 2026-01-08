@@ -315,6 +315,14 @@ class Dataset_WM_CGM(Dataset):
         obs_batch = torch.stack(obs_list, dim=0)
         action_batch = torch.stack(action_list, dim=0)
         pred_batch = torch.stack(pred_list, dim=0)
+
+        
+        if torch.isnan(obs_batch).any():
+            raise ValueError(f"obs_batch contains NaN values")
+        if torch.isnan(action_batch).any():
+            raise ValueError(f"action_batch contains NaN values")
+        if torch.isnan(pred_batch).any():
+            raise ValueError(f"pred_batch contains NaN values")
         
         return metadata_batch, obs_batch, action_batch, pred_batch
 
