@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
-import yaml
 import torch
 from tensordict import TensorDict  # type: ignore
 from tqdm import tqdm
@@ -24,37 +23,17 @@ if project_root not in sys.path:
 
 from utils.data_utils import xlife_metadata_extract
 
-def load_config_from_yaml(config_path: Optional[str] = None) -> Dict[str, Any]:
-    with open(config_path, 'r', encoding='utf-8') as f:
-        config = yaml.safe_load(f)
-
-    required_keys = [
-        'METADATA_DIM', 'CGM_DIM', 'ACTION_DIM', 'PRED_DIM',
-        'METADATA_PAD_VALUE', 'CGM_PAD_VALUE', 'ACTION_PAD_VALUE', 'PRED_PAD_VALUE'
-    ]
-    # label_len is optional, default to 0 if not present
-    missing_keys = [key for key in required_keys if key not in config]
-    if missing_keys:
-        raise ValueError(f"Missing required config keys: {missing_keys}")
-    return config
-
-
-# Load configuration from YAML file
-# Default config path is in project root
-_default_config_path = os.path.join(project_root, 'config.yaml')
-_config = load_config_from_yaml(_default_config_path)
-
-# Extract configuration values (default values, can be overridden in main() if --config is provided)
-METADATA_DIM = _config['METADATA_DIM']
-CGM_DIM = _config['CGM_DIM']
-ACTION_DIM = _config['ACTION_DIM']
-PRED_DIM = _config['PRED_DIM']
-METADATA_PAD_VALUE = _config['METADATA_PAD_VALUE']
-CGM_PAD_VALUE = _config['CGM_PAD_VALUE']
-ACTION_PAD_VALUE = _config['ACTION_PAD_VALUE']
-PRED_PAD_VALUE = _config['PRED_PAD_VALUE']
-# label_len is optional, default to 0
-LABEL_LEN = _config.get('LABEL_LEN', 0)
+# Global configuration variables (will be set from command line arguments in main())
+METADATA_DIM: int = 0
+CGM_DIM: int = 0
+ACTION_DIM: int = 0
+PRED_DIM: int = 0
+LABEL_LEN: int = 0
+METADATA_PAD_VALUE: float = 0.0
+CGM_PAD_VALUE: float = 0.0
+ACTION_PAD_VALUE: float = 0.0
+PRED_PAD_VALUE: float = 0.0
+ACTION_DECAY_MINUTES: float = 0.0
 
 
 ISO_TS = "%Y-%m-%dT%H:%M:%S"
@@ -65,8 +44,8 @@ def _parse_iso(ts: str) -> datetime:
     return datetime.strptime(ts, ISO_TS)
 
 
-def _parse_date(date_str: str) -> datetime.date:
-    return datetime.strptime(date_str, "%Y-%m-%d").date()
+# def _parse_date(date_str: str) -> datetime.date:
+#     return datetime.strptime(date_str, "%Y-%m-%d").date()
 
 
 def _safe_float(x: Any) -> float:
@@ -87,6 +66,15 @@ def _safe_float(x: Any) -> float:
 
 def _is_finite(x: float) -> bool:
     return not (math.isnan(x) or math.isinf(x))
+
+
+def normalize_time(dt: datetime) -> float:
+    """
+    Returns: Normalized time value in [0, 1]:
+    """
+    total_seconds = dt.hour * 3600 + dt.minute * 60 + dt.second
+    # Normalize to [0, 1] where 86400 seconds (24 hours) = 1.0
+    return total_seconds / 86400.0
 
 
 def extract_metadata(metadata_dict: Dict[str, Any], metadata_dim: int = METADATA_DIM) -> torch.Tensor:
@@ -151,8 +139,6 @@ class MealEvent:
     vec: torch.Tensor  # (ACTION_DIM,)
 
 
-
-
 def action_vector_from_meal(
     food_items: List[Dict[str, Any]],
 ) -> torch.Tensor:
@@ -183,7 +169,7 @@ def action_vector_from_meal(
         
         # Convert nutrition list to tensor and sum
         try:
-            nutrition_tensor = torch.tensor(total_nutritions, dtype=torch.float32)
+            nutrition_tensor = torch.tensor(total_nutritions, dtype=torch.float32)[2:]
             # Ensure the tensor has the right length
             if nutrition_tensor.shape[0] <= ACTION_DIM:
                 action_vec[:nutrition_tensor.shape[0]] += nutrition_tensor
@@ -264,25 +250,15 @@ def extract_food_events(
         try:
             vec = action_vector_from_meal(food_items)
         except Exception as e:
-            # Debug: Show detailed error information
             error_msg = f"[ERROR] Failed to process meal {day_str} {meal_name} at {t_str}: {type(e).__name__}: {str(e)}"
             print(error_msg)
-            # Print traceback for debugging
             traceback.print_exc()
-            # Use zero vector as fallback
             vec = torch.zeros(ACTION_DIM, dtype=torch.float32)
         
         events.append(MealEvent(ts=dt, vec=vec))
 
     events.sort(key=lambda e: e.ts)
     return events
-
-
-def _infer_act_dim(events: List[MealEvent]) -> int:
-    """Infer action dimension from food events. Should always be ACTION_DIM now."""
-    if not events:
-        return ACTION_DIM
-    return ACTION_DIM  # All events now have fixed dimension
 
 
 def build_long_trajectory_from_record(
@@ -292,11 +268,11 @@ def build_long_trajectory_from_record(
     label_len: int = LABEL_LEN,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """
-    Build (metadata_long, cgm_long, action_long, pred_long) from one JSONL line.
+    Build (metadata_long, obs_long, action_long, pred_long) from one JSONL line.
 
     Timeline:
     - Based on cgm_data sorted by timestamp.
-    - Uses sliding window of size CGM_DIM to create cgm_long.
+    - Uses sliding window of size CGM_DIM to create obs_long.
     - If there are M_original CGM points, we create M = M_original - CGM_DIM + 1 windows.
     - Each window contains CGM_DIM consecutive CGM values.
     - Each window has a corresponding prediction following dataloader.py logic:
@@ -312,7 +288,9 @@ def build_long_trajectory_from_record(
     
     Returns:
         metadata_long: (M, METADATA_DIM) - metadata vector for each window
-        cgm_long: (M, CGM_DIM, 1) - sliding window of CGM values for each window
+        obs_long: (M, CGM_DIM, 2) - sliding window of observations for each window
+                  - First feature: CGM values
+                  - Second feature: normalized time (0-1, based on hour:minute:second)
         action_long: (L, ACTION_DIM) - action vectors for each window (L = M)
         pred_long: (L, label_len + pred_dim, 1) - CGM values (prediction target) for each window
     """
@@ -322,6 +300,7 @@ def build_long_trajectory_from_record(
     steps_data = record.get("steps_data", {}) or {}
     heart_rate_data = record.get("heart_rate_data", {}) or {}
     food_data = record.get("food_data", {}) or {}
+    subject_id = record.get("subject_id", None)
 
     # Parse CGM points
     pts: List[Tuple[datetime, float]] = []
@@ -348,26 +327,36 @@ def build_long_trajectory_from_record(
     cgm_times = [t for (t, _) in pts]
     M_original = len(pts)
     
-    # Build cgm_long using sliding window of size CGM_DIM
+    # Build obs_long using sliding window of size CGM_DIM
     # Number of valid windows: M = M_original - CGM_DIM + 1
     M = M_original - min_pts_required + 1
     if M <= 0:
         raise ValueError(f"Not enough CGM points to form sliding windows: {M_original} points, need at least {CGM_DIM}")
     
-    # Build cgm_long: each row is a sliding window of CGM_DIM consecutive values
-    # Add feature dimension: (M, CGM_DIM, 1)
-    cgm_long = torch.zeros((M, CGM_DIM, 1), dtype=torch.float32)
+    # Build obs_long: each row is a sliding window of CGM_DIM consecutive values
+    # Feature dimension: (M, CGM_DIM, 2)
+    #   - First feature (index 0): CGM values
+    #   - Second feature (index 1): normalized time (0-1 based on hour:minute:second)
+    obs_long = torch.zeros((M, CGM_DIM, 2), dtype=torch.float32)
     for i in range(M):
-        # Window i contains cgm_vals[i:i+CGM_DIM]
+        # Window i contains cgm_vals[i:i+CGM_DIM] and cgm_times[i:i+CGM_DIM]
         window_vals = cgm_vals[i:i+CGM_DIM]
-        cgm_long[i, :, 0] = torch.tensor(window_vals, dtype=torch.float32)
+        window_times = cgm_times[i:i+CGM_DIM]
+        
+        # First feature: CGM values
+        obs_long[i, :, 0] = torch.tensor(window_vals, dtype=torch.float32)
+        
+        # Second feature: normalized time (0-1)
+        normalized_times = [normalize_time(dt) for dt in window_times]
+        obs_long[i, :, 1] = torch.tensor(normalized_times, dtype=torch.float32)
     
     # L = M (each window corresponds to one prediction)
     L = M
     
     # Food events -> actions aligned to CGM intervals
     events = extract_food_events(food_data)
-    act_dim = _infer_act_dim(events)
+    act_dim = ACTION_DIM
+    print(f"[DEBUG] find {len(events)} events for subject {subject_id}.")
 
     # Build metadata vectors per window
     # Extract metadata once from the record (same for all timesteps, or can be time-varying)
@@ -405,11 +394,17 @@ def build_long_trajectory_from_record(
             if events_in_window:
                 last_event = events_in_window[-1]  # Last event in the window
                 v = last_event.vec
-                if v.numel() < act_dim:
-                    # Should not happen if action_vector_from_meal always returns ACTION_DIM
-                    tmp = torch.zeros((act_dim,), dtype=torch.float32)
-                    tmp[: v.numel()] = v
-                    v = tmp
+                # 将v[-1]设置为min((window_end-ev.ts).minutes()/ACTION_DECAY_MINUTES, 1)
+                
+                delta_minutes = (window_end - ev.ts).total_seconds() / 60.0
+                decay_value = 1 - min(delta_minutes / ACTION_DECAY_MINUTES, 1.0)
+                v = v.clone()
+                v[-1] = decay_value
+                # if v.numel() < act_dim:
+                #     # Should not happen if action_vector_from_meal always returns ACTION_DIM
+                #     tmp = torch.zeros((act_dim,), dtype=torch.float32)
+                #     tmp[: v.numel()] = v
+                #     v = tmp
                 # Assign the last meal vector to this window
                 action_long[i] = v.to(dtype=torch.float32)
 
@@ -446,14 +441,17 @@ def build_long_trajectory_from_record(
     # Final cleanup: Replace any remaining NaN/Inf values with appropriate padding
     # Metadata: replace NaN/Inf with padding value
     metadata_long = torch.nan_to_num(metadata_long, nan=METADATA_PAD_VALUE, posinf=METADATA_PAD_VALUE, neginf=METADATA_PAD_VALUE)
-    # CGM: replace NaN/Inf with padding value
-    cgm_long = torch.nan_to_num(cgm_long, nan=CGM_PAD_VALUE, posinf=CGM_PAD_VALUE, neginf=CGM_PAD_VALUE)
+    # Observations: replace NaN/Inf with padding value
+    # For CGM feature (index 0): use CGM_PAD_VALUE
+    # For time feature (index 1): use 0.0 as padding (midnight)
+    obs_long[:, :, 0] = torch.nan_to_num(obs_long[:, :, 0], nan=CGM_PAD_VALUE, posinf=CGM_PAD_VALUE, neginf=CGM_PAD_VALUE)
+    obs_long[:, :, 1] = torch.nan_to_num(obs_long[:, :, 1], nan=0.0, posinf=0.0, neginf=0.0)
     # Actions: replace NaN/Inf with padding value
     action_long = torch.nan_to_num(action_long, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
     # Predictions: replace NaN/Inf with padding value
     pred_long = torch.nan_to_num(pred_long, nan=PRED_PAD_VALUE, posinf=PRED_PAD_VALUE, neginf=PRED_PAD_VALUE)
 
-    return metadata_long, cgm_long, action_long, pred_long
+    return metadata_long, obs_long, action_long, pred_long
 
 
 def _is_td(obj: Any) -> bool:
@@ -471,7 +469,7 @@ def _get(obj: Any, k: str) -> torch.Tensor:
 def chunk_long_trajectory_with_metadata_cgm(
     *,
     metadata_long: torch.Tensor,  # (M, metadata_dim)
-    cgm_long: torch.Tensor,  # (M, cgm_dim, 1)
+    cgm_long: torch.Tensor,  # (M, cgm_dim, 2) - obs_long with 2 features (CGM + time)
     action_long: torch.Tensor,  # (L, act_dim)
     pred_long: torch.Tensor,  # (L, pred_total_dim, 1) where pred_total_dim = label_len + pred_dim
     chunk_transitions: int,
@@ -480,11 +478,13 @@ def chunk_long_trajectory_with_metadata_cgm(
 ) -> Union["TensorDict", Dict[str, torch.Tensor]]:
     """
     Convert a single continuous trajectory into a batch of fixed-length episode chunks.
-    Similar to chunk_long_trajectory_to_episodes but handles metadata and cgm separately.
+    Similar to chunk_long_trajectory_to_episodes but handles metadata and observations separately.
 
     Output TensorDict keys and shapes:
     - metadata: (N, T, metadata_dim) float32
-    - cgm:      (N, T, cgm_dim, 1) float32
+    - obs:      (N, T, cgm_dim, 2) float32
+                - First feature: CGM values
+                - Second feature: normalized time (0-1)
     - action:   (N, T, act_dim) float32, with action[:,0]=NaN placeholder
     - pred:     (N, T, pred_total_dim, 1) float32, with pred[:,0]=NaN placeholder
                 where pred_total_dim = label_len + pred_dim
@@ -512,23 +512,23 @@ def chunk_long_trajectory_with_metadata_cgm(
     if metadata_long.ndim != 2:
         raise ValueError(f"metadata must be 2D (M, metadata_dim). Got {tuple(metadata_long.shape)}")
     if cgm_long.ndim != 3:
-        raise ValueError(f"cgm must be 3D (M, cgm_dim, 1). Got {tuple(cgm_long.shape)}")
+        raise ValueError(f"obs must be 3D (M, cgm_dim, 2). Got {tuple(cgm_long.shape)}")
     if action_long.ndim != 2:
         raise ValueError(f"action must be 2D (L, act_dim). Got {tuple(action_long.shape)}")
     if pred_long.ndim != 3:
         raise ValueError(f"pred must be 3D (L, pred_total_dim, 1). Got {tuple(pred_long.shape)}")
 
     M, metadata_dim = metadata_long.shape
-    M_cgm, cgm_dim, cgm_feat = cgm_long.shape
+    M_obs, cgm_dim, obs_feat = cgm_long.shape
     L, act_dim = action_long.shape
     
-    if cgm_feat != 1:
-        raise ValueError(f"cgm feature dimension must be 1. Got {cgm_feat}")
+    if obs_feat != 2:
+        raise ValueError(f"obs feature dimension must be 2 (CGM + time). Got {obs_feat}")
     
-    if M != M_cgm:
-        raise ValueError(f"metadata length M={M} must match cgm length M={M_cgm}")
+    if M != M_obs:
+        raise ValueError(f"metadata length M={M} must match obs length M={M_obs}")
     if M != L:
-        raise ValueError(f"Expected metadata/cgm length M to match action length L (each window has one action and one prediction): M={M}, L={L}")
+        raise ValueError(f"Expected metadata/obs length M to match action length L (each window has one action and one prediction): M={M}, L={L}")
     if pred_long.shape[0] != L:
         raise ValueError(f"Expected pred length L to match action length L: pred={pred_long.shape[0]}, action={L}")
     if pred_long.shape[2] != 1:
@@ -547,16 +547,16 @@ def chunk_long_trajectory_with_metadata_cgm(
         device = metadata_long.device
 
     metadata = torch.empty((num_chunks, T, metadata_dim), dtype=torch.float32, device=device)
-    cgm = torch.empty((num_chunks, T, cgm_dim, 1), dtype=torch.float32, device=device)
+    obs = torch.empty((num_chunks, T, cgm_dim, 2), dtype=torch.float32, device=device)
     action = torch.full((num_chunks, T, act_dim), float("nan"), dtype=torch.float32, device=device)
     pred = torch.full((num_chunks, T, pred_total_dim, 1), float("nan"), dtype=torch.float32, device=device)
 
     # Fill chunks
     for i in range(num_chunks):
         s = i * stride
-        # metadata and cgm: (K+1, ...)
+        # metadata and obs: (K+1, ...)
         metadata_chunk = metadata_long[s : s + K + 1]
-        cgm_chunk = cgm_long[s : s + K + 1]  # (K+1, cgm_dim, 1)
+        obs_chunk = cgm_long[s : s + K + 1]  # (K+1, cgm_dim, 2)
         act_chunk = action_long[s : s + K]  # (K, act_dim) corresponds to transitions
         pred_chunk = pred_long[s : s + K]  # (K, pred_total_dim, 1)
 
@@ -565,13 +565,13 @@ def chunk_long_trajectory_with_metadata_cgm(
             break
 
         metadata[i] = metadata_chunk.to(device=device, dtype=torch.float32)
-        cgm[i] = cgm_chunk.to(device=device, dtype=torch.float32)
+        obs[i] = obs_chunk.to(device=device, dtype=torch.float32)
         action[i, 1:] = act_chunk.to(device=device, dtype=torch.float32)
         pred[i, 1:] = pred_chunk.to(device=device, dtype=torch.float32)
 
     data: Dict[str, Any] = {
         "metadata": metadata,
-        "cgm": cgm,
+        "obs": obs,
         "action": action,
         "pred": pred,
     }
@@ -616,47 +616,40 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     global METADATA_DIM, CGM_DIM, ACTION_DIM, PRED_DIM, LABEL_LEN
     global METADATA_PAD_VALUE, CGM_PAD_VALUE, ACTION_PAD_VALUE, PRED_PAD_VALUE
     
-    # Store current PRED_DIM and LABEL_LEN values for help text (before they might be modified)
-    current_pred_dim = PRED_DIM
-    current_label_len = LABEL_LEN
-    
     p = argparse.ArgumentParser()
-    p.add_argument("--input-jsonl", required=True)
-    p.add_argument("--output-pt", required=True)
+    p.add_argument("--input-jsonl", required=True, help="Input JSONL file path")
+    p.add_argument("--output-pt", required=True, help="Output PyTorch dataset file path")
     p.add_argument("--chunk-transitions", type=int, required=True, help="K transitions per chunk episode.")
     p.add_argument("--stride", type=int, default=None, help="Stride between chunks (default=K).")
     p.add_argument("--future-window-minutes", type=int, default=180, 
                    help="Time window (minutes) for future CGM observations. Default: 180 (3 hours).")
     p.add_argument("--max-lines", type=int, default=None, help="Optional limit for debugging.")
-    p.add_argument("--config", type=str, default=None,
-                   help=f"Path to YAML config file. Default: {_default_config_path}")
-    p.add_argument("--pred-dim", type=int, default=None,
-                   help=f"Dimension of prediction target (number of future CGM values). Default: from config ({current_pred_dim})")
-    p.add_argument("--label-len", type=int, default=None,
-                   help=f"Number of overlapping values in prediction (label length). Default: from config ({current_label_len})")
+    
+    # Configuration parameters (all required)
+    p.add_argument("--metadata-dim", type=int, required=True, help="Dimension of metadata vector")
+    p.add_argument("--cgm-dim", type=int, required=True, help="Dimension of CGM observation window")
+    p.add_argument("--action-dim", type=int, required=True, help="Dimension of action vector")
+    p.add_argument("--action-decay", type=int, required=True, help="Action decay minutes")
+    p.add_argument("--pred-dim", type=int, required=True, help="Dimension of prediction target (number of future CGM values)")
+    p.add_argument("--label-len", type=int, default=0, help="Number of overlapping values in prediction (label length). Default: 0")
+    p.add_argument("--metadata-pad-value", type=float, required=True, help="Padding value for metadata")
+    p.add_argument("--cgm-pad-value", type=float, required=True, help="Padding value for CGM data")
+    p.add_argument("--action-pad-value", type=float, required=True, help="Padding value for action data")
+    p.add_argument("--pred-pad-value", type=float, required=True, help="Padding value for prediction data")
+    
     args = p.parse_args(list(argv) if argv is not None else None)
     
-    # Reload config if custom config path is provided
-    if args.config is not None:
-        _config = load_config_from_yaml(args.config)
-        METADATA_DIM = _config['METADATA_DIM']
-        CGM_DIM = _config['CGM_DIM']
-        ACTION_DIM = _config['ACTION_DIM']
-        PRED_DIM = _config['PRED_DIM']
-        METADATA_PAD_VALUE = _config['METADATA_PAD_VALUE']
-        CGM_PAD_VALUE = _config['CGM_PAD_VALUE']
-        ACTION_PAD_VALUE = _config['ACTION_PAD_VALUE']
-        PRED_PAD_VALUE = _config['PRED_PAD_VALUE']
-        LABEL_LEN = _config.get('LABEL_LEN', 0)  # Optional, default to 0
-        print(f"Loaded configuration from: {args.config}")
-    
-    # Override PRED_DIM if explicitly provided via command line
-    if args.pred_dim is not None:
-        PRED_DIM = args.pred_dim
-    
-    # Override LABEL_LEN if explicitly provided via command line
-    if args.label_len is not None:
-        LABEL_LEN = args.label_len
+    # Set global variables from command line arguments
+    METADATA_DIM = args.metadata_dim
+    CGM_DIM = args.cgm_dim
+    ACTION_DIM = args.action_dim
+    PRED_DIM = args.pred_dim
+    LABEL_LEN = args.label_len
+    METADATA_PAD_VALUE = args.metadata_pad_value
+    CGM_PAD_VALUE = args.cgm_pad_value
+    ACTION_PAD_VALUE = args.action_pad_value
+    PRED_PAD_VALUE = args.pred_pad_value
+    ACTION_DECAY_MINUTES = args.action_decay
     
     episodes: List[TensorDict] = []
     bad = 0
@@ -688,7 +681,7 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
             pbar.update(1)  # Update progress bar for each processed record
             try:
                 rec = json.loads(line)
-                metadata_long, cgm_long, action_long, pred_long = build_long_trajectory_from_record(
+                metadata_long, obs_long, action_long, pred_long = build_long_trajectory_from_record(
                     rec, 
                     future_window_minutes=args.future_window_minutes,
                     pred_dim=PRED_DIM,  # Use the (possibly overridden) PRED_DIM value
@@ -696,7 +689,7 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                 )
                 td_eps = chunk_long_trajectory_with_metadata_cgm(
                     metadata_long=metadata_long,
-                    cgm_long=cgm_long,
+                    cgm_long=obs_long,  # Note: parameter name is cgm_long but it's actually obs_long now
                     action_long=action_long,
                     pred_long=pred_long,
                     chunk_transitions=args.chunk_transitions,
@@ -724,7 +717,7 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     print(f"Keys: {list(dataset.keys())}")
     print(
         f"metadata: {tuple(dataset['metadata'].shape)} "
-        f"cgm: {tuple(dataset['cgm'].shape)} "
+        f"obs: {tuple(dataset['obs'].shape)} "
         f"action: {tuple(dataset['action'].shape)} "
         f"pred: {tuple(dataset['pred'].shape)}"
     )
