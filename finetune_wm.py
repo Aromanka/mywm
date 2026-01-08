@@ -275,6 +275,7 @@ def train_world_model(
         mode='finetune',
         batch_size=batch_size,
         horizon=horizon,
+        cgm_len=ts_args.input_len,
         # pred_len=pred_len_for_dataset,  # Pass pred_len to extract only future predictions (pred_dim), excluding label_len overlap
         scale=True,
     )
@@ -585,6 +586,9 @@ def main():
     parser.add_argument("--label_len", type=int, default=0, help="start token length")
     parser.add_argument(
         "--pred_len", type=int, default=96, help="prediction sequence length"
+    )
+    parser.add_argument(
+        "--cgm_len", type=int, default=96, help="CGM sequence length"
     )
     parser.add_argument(
         "--test_pred_len", type=int, default=96, help="test prediction sequence length"
