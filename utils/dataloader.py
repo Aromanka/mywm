@@ -373,12 +373,17 @@ class Dataset_WM(Dataset):
         N, T, cgm_dim, obs_feat = obs.shape
         if obs_feat != 2:
             raise ValueError(f"Expected obs to have 2 features (CGM + time), got {obs_feat}")
-        _, _, pred_total_dim, _ = pred.shape
         
-        print(f"[WM Dataset] Original shape - obs: {obs.shape}, pred: {pred.shape}")
+        # Handle pred_len=None: ignore pred data
+        if pred_len is None:
+            print(f"[WM Dataset] pred_len is None, ignoring pred data")
+            self.pred_len = None
+            print(f"[WM Dataset] Original shape - obs: {obs.shape}, pred: ignored")
+        else:
+            _, _, pred_total_dim, _ = pred.shape
+            print(f"[WM Dataset] Original shape - obs: {obs.shape}, pred: {pred.shape}")
         
         self.cgm_len = cgm_len
-        self.pred_len = pred_len
         
         # Slice or pad cgm to desired length
         if cgm_dim > cgm_len:
@@ -390,11 +395,15 @@ class Dataset_WM(Dataset):
             pad_tensor = torch.zeros(N, T, pad_size, 2)  # Pad with zeros for both features
             obs = torch.cat([obs, pad_tensor], dim=2)
         
-        # Slice pred to last pred_len
-        if pred_total_dim >= pred_len:
-            pred = pred[:, :, -pred_len:, :]
+        # Process pred only if pred_len is not None
+        if pred_len is not None:
+            # Slice pred to last pred_len
+            if pred_total_dim >= pred_len:
+                pred = pred[:, :, -pred_len:, :]
+            else:
+                print(f"[WM Dataset] Warning: pred_total_dim ({pred_total_dim}) < pred_len ({pred_len}), using all available")
         else:
-            print(f"[WM Dataset] Warning: pred_total_dim ({pred_total_dim}) < pred_len ({pred_len}), using all available")
+            pred = None
         
         # Apply scaling to CGM feature (index 0) and pred only
         # Time feature (index 1) remains unchanged (already normalized 0-1)
@@ -411,29 +420,35 @@ class Dataset_WM(Dataset):
             time_feature = obs[:, :, :, 1:2]  # (N, T, cgm_len, 1) - extract time feature
             obs = torch.cat([torch.from_numpy(cgm_scaled), time_feature], dim=3)  # (N, T, cgm_len, 2)
             
-            # Scale pred
-            pred_np = pred.numpy().reshape(-1, 1)
-            pred_scaled = self.scaler.transform(pred_np).reshape(N, T, pred_len, 1)
-            pred = torch.from_numpy(pred_scaled)
+            # Scale pred only if pred is not None
+            if pred is not None:
+                pred_np = pred.numpy().reshape(-1, 1)
+                pred_scaled = self.scaler.transform(pred_np).reshape(N, T, pred_len, 1)
+                pred = torch.from_numpy(pred_scaled)
         
         self.metadata = metadata  # (N, T, metadata_dim)
         self.obs = obs  # (N, T, cgm_len, 2) - first feature: CGM, second feature: normalized time
         self.action = action  # (N, T, act_dim)
-        self.pred = pred  # (N, T, pred_len, 1)
+        self.pred = pred  # (N, T, pred_len, 1) or None if pred_len is None
         self.N = N
         self.T = T
         self.cgm_len = cgm_len
-        self.pred_len = pred_len
         
         if self.mode == 'pretrain':
             # Flatten N and T for pretrain usage
             obs_flat = self.obs.reshape(N * T, cgm_len, 2)  # (N*T, cgm_len, 2)
-            pred_flat = self.pred.reshape(N * T, pred_len, 1)  # (N*T, pred_len, 1)
             self.obs_data = obs_flat
-            self.pred_data = pred_flat
+            if self.pred is not None:
+                pred_flat = self.pred.reshape(N * T, pred_len, 1)  # (N*T, pred_len, 1)
+                self.pred_data = pred_flat
+            else:
+                self.pred_data = None
             self.data_length = N * T
             
-            print(f"[WM Dataset] Pretrain prepared - obs: {self.obs_data.shape}, pred: {self.pred_data.shape}")
+            if self.pred_data is not None:
+                print(f"[WM Dataset] Pretrain prepared - obs: {self.obs_data.shape}, pred: {self.pred_data.shape}")
+            else:
+                print(f"[WM Dataset] Pretrain prepared - obs: {self.obs_data.shape}, pred: None (ignored)")
             num_batches = (self.data_length + self.batch_size - 1) // self.batch_size
             print(f"[WM Dataset] Number of batches: {num_batches}")
         else:
@@ -444,7 +459,10 @@ class Dataset_WM(Dataset):
             self.segments_per_episode = self.T - self.window + 1
             self.data_length = self.N * self.segments_per_episode
             
-            print(f"[WM Dataset] Finetune prepared - obs: {self.obs.shape}, pred: {self.pred.shape}")
+            if self.pred is not None:
+                print(f"[WM Dataset] Finetune prepared - obs: {self.obs.shape}, pred: {self.pred.shape}")
+            else:
+                print(f"[WM Dataset] Finetune prepared - obs: {self.obs.shape}, pred: None (ignored)")
             print(f"[WM Dataset] segments_per_episode={self.segments_per_episode}, total samples={self.data_length}")
             num_batches = (self.data_length + self.batch_size - 1) // self.batch_size
             print(f"[WM Dataset] Number of batches: {num_batches}")
@@ -462,10 +480,12 @@ class Dataset_WM(Dataset):
             index: Batch index
             
         Returns:
-            metadata_batch: (batch, window, metadata_dim)
-            obs_batch: (batch, window, cgm_len, 2) - first feature: CGM, second feature: normalized time
-            action_batch: (batch, window, act_dim)
-            pred_batch: (batch, window, pred_len, 1)
+            For pretrain mode:
+                - If pred_len is not None: (obs_batch, pred_batch)
+                - If pred_len is None: obs_batch only
+            For finetune mode:
+                - If pred_len is not None: (metadata_batch, obs_batch, action_batch, pred_batch)
+                - If pred_len is None: (metadata_batch, obs_batch, action_batch)
         """
         if self.mode == 'pretrain':
             # Calculate start and end indices for this batch
@@ -473,9 +493,13 @@ class Dataset_WM(Dataset):
             end_idx = min(start_idx + self.batch_size, self.data_length)
             
             obs_batch = self.obs_data[start_idx:end_idx]  # (batch, cgm_len, 2)
-            pred_batch = self.pred_data[start_idx:end_idx]  # (batch, pred_len, 1)
             print(f"obs_batch shape: {obs_batch.shape}, obs_cgm_mean={obs_batch[:, :, 0].mean()}")
-            return obs_batch, pred_batch
+            
+            if self.pred_data is not None:
+                pred_batch = self.pred_data[start_idx:end_idx]  # (batch, pred_len, 1)
+                return obs_batch, pred_batch
+            else:
+                return obs_batch
         
         # Finetune mode
         start_idx = index * self.batch_size
@@ -495,11 +519,15 @@ class Dataset_WM(Dataset):
             metadata_list.append(self.metadata[ep_idx, s:e])  # (window, metadata_dim)
             obs_list.append(self.obs[ep_idx, s:e])  # (window, cgm_len, 2)
             action_list.append(self.action[ep_idx, s:e])  # (window, act_dim)
-            pred_list.append(self.pred[ep_idx, s:e])  # (window, pred_len, 1)
+            if self.pred is not None:
+                pred_list.append(self.pred[ep_idx, s:e])  # (window, pred_len, 1)
         
         metadata_batch = torch.stack(metadata_list, dim=0)
         obs_batch = torch.stack(obs_list, dim=0)
         action_batch = torch.stack(action_list, dim=0)
-        pred_batch = torch.stack(pred_list, dim=0)
         
-        return metadata_batch, obs_batch, action_batch, pred_batch
+        if self.pred is not None:
+            pred_batch = torch.stack(pred_list, dim=0)
+            return metadata_batch, obs_batch, action_batch, pred_batch
+        else:
+            return metadata_batch, obs_batch, action_batch

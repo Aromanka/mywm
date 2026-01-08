@@ -2,7 +2,7 @@ python pretrain_wm.py \
     --data encoded_data/dataset_3.pt \
     --output-dir checkpoints/v2 \
     --train-steps 2000 \
-    --batch-size 256 \
+    --batch-size 32 \
     --horizon 1 \
     --lr 2e-5 \
     --device cuda \
