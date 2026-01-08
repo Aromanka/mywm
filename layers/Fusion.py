@@ -17,7 +17,7 @@ class ContextFusion(nn.Module):
         bsnm, seq_len, d_model = z.shape
         bs, _ = a.shape
         # print(f"[DEBUG FUSION] input z = {z.shape}")
-        z = z.reshape(bs, bsnm//bs, seq_len, d_model)
+        z = z.reshape(bs, bsnm//bs, seq_len, d_model).clone()
         
         # 1. 计算调制参数
         # stats: [batch_size, d_model * 2]
