@@ -349,6 +349,8 @@ def build_long_trajectory_from_record(
         
         # Second feature: normalized time (0-1)
         normalized_times = [normalize_time(dt) for dt in window_times]
+        if torch.isnan(normalized_times).any():
+            raise ValueError(f"normalized_times contains NaN values")
         obs_long[i, :, 1] = torch.tensor(normalized_times, dtype=torch.float32)
     
     # L = M (each window corresponds to one prediction)
