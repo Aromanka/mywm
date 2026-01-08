@@ -470,7 +470,7 @@ class Dataset_WM(Dataset):
             self.segments_per_episode = self.T - self.window + 1
             self.data_length = self.N * self.segments_per_episode
             
-            print(f"[WM Dataset] Finetune prepared - cgm: {self.cgm.shape}, pred: {self.pred.shape}")
+            print(f"[WM Dataset] Finetune prepared - obs: {self.obs.shape}, pred: {self.pred.shape}")
             print(f"[WM Dataset] segments_per_episode={self.segments_per_episode}, total samples={self.data_length}")
             num_batches = (self.data_length + self.batch_size - 1) // self.batch_size
             print(f"[WM Dataset] Number of batches: {num_batches}")
