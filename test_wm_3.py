@@ -296,6 +296,9 @@ def predict_with_world_model(
             act_t = action
         
         # Predict future CGM values
+        print(f"z_t shape: {z_t.shape}")
+        print(f"act_t shape: {act_t.shape}")
+        print(f"batch_size: {batch_size}")
         pred_t = wm.predict(z_t, act_t, batch_size)  # (batch_size, pred_len, n_vars)
         # Extract last pred_len time steps and squeeze last dimension
         # If n_vars=1, squeeze(-1) works; otherwise take first feature
