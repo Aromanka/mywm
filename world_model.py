@@ -98,6 +98,9 @@ class WorldModel(nn.Module):
     ):
     # ignore action and metadata, only focus on cgm series prediction
         super().__init__()
+        self.cgm_dim = cgm_dim
+        self.metadata_dim = metadata_dim
+        self.action_dim = action_dim
         self.input_len = ts_args.input_len
 
         # For Model Hyperparameters
