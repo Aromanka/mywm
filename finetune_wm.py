@@ -675,9 +675,9 @@ def main():
     # )
 
     # Pre-train
-    # parser.add_argument(
-    #     "--time_steps", type=int, default=1000, help="time steps in diffusion"
-    # )
+    parser.add_argument(
+        "--time_steps", type=int, default=1000, help="time steps in diffusion"
+    )
     parser.add_argument(
         "--scheduler", type=str, default="cosine", help="scheduler in diffusion"
     )
