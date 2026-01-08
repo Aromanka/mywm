@@ -120,9 +120,9 @@ def compute_wm_loss(
     if torch.isnan(cgm).any():
         raise ValueError(f"cgm contains NaN values")
     if torch.isnan(act).any():
-        raise ValueError(f"cgm contains NaN values")
+        raise ValueError(f"act contains NaN values")
     if torch.isnan(pred).any():
-        raise ValueError(f"cgm contains NaN values")
+        raise ValueError(f"pred contains NaN values")
     
     discount = (
         (gamma ** torch.arange(horizon, device=cgm.device))
