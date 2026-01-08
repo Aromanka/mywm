@@ -317,6 +317,8 @@ def train_world_model(
             print(f"cgm_batch_shape = {cgm_batch.shape}")
             print(f"act_batch_shape = {act_batch.shape}")
             print(f"pred_batch_shape = {pred_batch.shape}")
+            if torch.isnan(act_batch).any():
+                raise ValueError(f"act_batch contains NaN values")
             
             # Forward pass
             optimizer.zero_grad()
