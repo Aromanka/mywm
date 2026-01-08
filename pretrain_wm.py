@@ -264,11 +264,12 @@ def train_world_model(
                         f"GradNorm: {grad_norm_val:.4f}, "
                         f"LR: {current_lr:.5e}\n")
                     
-                for i in range(cgm_batch.shape[0]):
-                    cgm_arr = cgm_batch[i].detach().cpu().numpy()
-                    debug_log_f.write(
-                        f"  cgm_batch[{i}]: {np.array2string(cgm_arr, precision=3, separator=', ')}\n"
-                    )
+                    for i in range(cgm_batch.shape[0]):
+                        cgm_arr = cgm_batch[i].detach().cpu().numpy()
+                        debug_log_f.write(
+                            f"  cgm_batch[{i}]: {np.array2string(cgm_arr, precision=3, separator=', ')}\n"
+                        )
+                input("# please check abnormal:")
 
             print(
                 f"Step {step:5d}/{train_steps} | "
