@@ -298,8 +298,6 @@ def train_world_model(
             # action: (1, batch, window, act_dim)
             # pred: (1, batch, window, pred_len, 1)
             metadata_batch, cgm_batch, act_batch, pred_batch = batch
-            if torch.isnan(act_batch).any():
-                raise ValueError(f"act_batch 1 contains NaN values")
             metadata_batch = metadata_batch.squeeze(0)  # (batch, window, metadata_dim)
             cgm_batch = cgm_batch.squeeze(0)  # (batch, window, cgm_len, 1)
             act_batch = act_batch.squeeze(0)  # (batch, window, act_dim)
