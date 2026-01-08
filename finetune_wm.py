@@ -298,6 +298,8 @@ def train_world_model(
             # action: (1, batch, window, act_dim)
             # pred: (1, batch, window, pred_len, 1)
             metadata_batch, cgm_batch, act_batch, pred_batch = batch
+            if torch.isnan(act_batch).any():
+                raise ValueError(f"act_batch 1 contains NaN values")
             print(f"cgm_batch_shape = {cgm_batch.shape}")
             print(f"act_batch_shape = {act_batch.shape}")
             print(f"pred_batch_shape = {pred_batch.shape}")
@@ -318,7 +320,7 @@ def train_world_model(
             print(f"act_batch_shape = {act_batch.shape}")
             print(f"pred_batch_shape = {pred_batch.shape}")
             if torch.isnan(act_batch).any():
-                raise ValueError(f"act_batch contains NaN values")
+                raise ValueError(f"act_batch 2 contains NaN values")
             
             # Forward pass
             optimizer.zero_grad()
