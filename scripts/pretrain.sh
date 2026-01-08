@@ -27,8 +27,8 @@ python pretrain_wm.py \
     --learning_rate 0.0005 \
     --use_norm 0 \
     --gpu 0 \
-    --scheduler-gamma 0.99 \
-    --scheduler-step-size 1
+    --scheduler-gamma 0.991 \
+    --scheduler-step-size 10
 
 
 
