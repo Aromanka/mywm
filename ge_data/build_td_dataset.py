@@ -456,14 +456,6 @@ def build_long_trajectory_from_record(
     # Predictions: replace NaN/Inf with padding value
     pred_long = torch.nan_to_num(pred_long, nan=PRED_PAD_VALUE, posinf=PRED_PAD_VALUE, neginf=PRED_PAD_VALUE)
 
-    
-    if torch.isnan(obs_long).any():
-        raise ValueError(f"obs_long contains NaN values")
-    if torch.isnan(action_long).any():
-        raise ValueError(f"action_long contains NaN values")
-    if torch.isnan(pred_long).any():
-        raise ValueError(f"pred_long contains NaN values")
-
     return metadata_long, obs_long, action_long, pred_long
 
 
@@ -581,6 +573,8 @@ def chunk_long_trajectory_with_metadata_cgm(
         obs[i] = obs_chunk.to(device=device, dtype=torch.float32)
         action[i, 1:] = act_chunk.to(device=device, dtype=torch.float32)
         pred[i, 1:] = pred_chunk.to(device=device, dtype=torch.float32)
+    if torch.isnan(action).any():
+        raise ValueError(f"raw action data contains NaN values when chunking")
 
     data: Dict[str, Any] = {
         "metadata": metadata,

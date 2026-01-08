@@ -366,9 +366,6 @@ class Dataset_WM(Dataset):
             metadata = dataset['metadata']  # (N, T, metadata_dim)
             obs = dataset['obs']  # (N, T, cgm_dim, 2) - first feature: CGM, second feature: normalized time
             action = dataset['action']  # (N, T, act_dim)
-            
-            if torch.isnan(action).any():
-                raise ValueError(f"raw action data contains NaN values")
             pred = dataset['pred']  # (N, T, pred_total_dim, 1)
         else:
             raise ValueError(f"Unexpected dataset format: {type(dataset)}")
