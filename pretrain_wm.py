@@ -195,6 +195,8 @@ def train_world_model(
     # Create iterator for DataLoader
     data_iter = iter(train_loader)
     step = 0
+
+    last_loss = 100
     
     while step < train_steps:
         try:
@@ -247,7 +249,26 @@ def train_world_model(
         
         # Logging
         if step % 10 == 0:
-            pred_loss_str = f"{pred_loss:.4f}" if pred_loss is not None else "N/A"
+            if dyn_loss > last_loss * 3.5:
+                print(f"Abnormal Loss!")
+                debug_log_dir = "logs"
+                debug_log_path = os.path.join(debug_log_dir, "debug.log")
+                os.makedirs(debug_log_dir, exist_ok=True)
+                with open(debug_log_path, "a") as debug_log_f:
+                    debug_log_f.write(
+                        f"Step: {step}, "
+                        f"Loss: {loss.item():.6f}, "
+                        f"Dyn_loss: {dyn_loss:.6f}, "
+                        f"Pred_loss: {None}, "
+                        f"GradNorm: {grad_norm_val:.4f}, "
+                        f"LR: {current_lr:.5e}\n")
+                    
+                for i in range(cgm_batch.shape[0]):
+                    cgm_arr = cgm_batch[i].detach().cpu().numpy()
+                    debug_log_f.write(
+                        f"  cgm_batch[{i}]: {np.array2string(cgm_arr, precision=3, separator=', ')}\n"
+                    )
+
             print(
                 f"Step {step:5d}/{train_steps} | "
                 f"Loss: {loss.item():.4f} | "
