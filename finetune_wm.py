@@ -276,7 +276,7 @@ def train_world_model(
         batch_size=batch_size,
         horizon=horizon,
         cgm_len=ts_args.input_len,
-        # pred_len=pred_len_for_dataset,  # Pass pred_len to extract only future predictions (pred_dim), excluding label_len overlap
+        pred_len=pred_len_for_dataset,  # Pass pred_len to extract only future predictions (pred_dim), excluding label_len overlap
         scale=True,
     )
     # Infer dimensions from dataset
