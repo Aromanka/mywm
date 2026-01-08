@@ -168,7 +168,9 @@ def compute_wm_loss(
     # print(f"[DEBUG]: zs.shape = {zs.shape}")
     pred_hat = []
     for t in range(horizon):
-        pred_hat.append(wm.predict(zs[t], act[t], batch_size)[:, -pred_len: , :1].squeeze(-1))
+        pred_t = wm.predict(zs[t], act[t], batch_size)[:, -pred_len: , :1].squeeze(-1)
+        print(f"[DEBUG] pred_t = {pred_t.shape}")
+        pred_hat.append(pred_t)
     pred_hat = torch.stack(pred_hat, dim=0)
 
     # print(f"[DEBUG]: pred.shape = {pred.shape}, pred_hat.shape = {pred_hat.shape}")
