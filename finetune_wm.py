@@ -168,6 +168,7 @@ def compute_wm_loss(
     # print(f"[DEBUG]: zs.shape = {zs.shape}")
     pred_hat = []
     for t in range(horizon):
+        print(f"[DEBUG predict]: act[t] = {act[t].shape}, act[t].min()={act[t].min().item()}, act[t].max()={act[t].max().item()}, act[t].mean()={act[t].mean().item()}, act[t].std()={act[t].std().item()}")
         pred_t = wm.predict(zs[t], act[t], batch_size)[:, -pred_len: , :1].squeeze(-1)
         print(f"[DEBUG] t={t}, pred_t = {pred_t.shape}, pred_t.min() = {pred_t.min().item()}, pred_t.max() = {pred_t.max().item()}, pred_t.mean() = {pred_t.mean().item()}, pred_t.std() = {pred_t.std().item()}")
         pred_hat.append(pred_t)
