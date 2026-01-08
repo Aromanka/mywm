@@ -128,16 +128,9 @@ def compute_wm_loss(
         if len(x.shape) == 2:
             a, b = x.shape
             x = x.reshape(a, b, 1)
-        elif len(x.shape) == 3:
-            print(f"[DEBUG _prepare_cgm_input] in x = {x.shape}")
-            a, b, c = x.shape
-            x = x.reshape(a*b, c, 1)
-            print(f"[DEBUG _prepare_cgm_input] out x = {x.shape}")
-        elif len(x.shape) == 4:
-            print(f"[DEBUG _prepare_cgm_input] in x = {x.shape}")
-            a, b, c, d = x.shape
-            x = x.reshape(a*b, c, d)
-            print(f"[DEBUG _prepare_cgm_input] out x = {x.shape}")
+        # elif len(x.shape) == 3:
+        #     a, b, c = x.shape
+        #     x = x.reshape(a*b, c, 1)
         return x  # (a*b, c, 1)
     
     # Compute targets: encode next observations（保持原逻辑，只编码起点和后续整体）
