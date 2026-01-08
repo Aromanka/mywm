@@ -249,7 +249,7 @@ def train_world_model(
         step += 1
         
         # Logging
-        if step % 10 == 0:
+        if step % 1 == 0:
             if dyn_loss > last_loss * 3.5:
                 print(f"Abnormal Loss!")
                 debug_log_dir = "logs"
