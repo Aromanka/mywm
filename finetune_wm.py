@@ -316,17 +316,19 @@ def train_world_model(
                 optimizer.step()
             
             step += 1
+            if scheduler is not None:
+                scheduler.step()
             epoch_loss += loss.item()
             epoch_dyn_loss += dyn_loss
             epoch_pred_loss += pred_loss
             num_batches_in_epoch += 1
             
             # Update learning rate scheduler
-            if scheduler is not None and step % scheduler_step_size == 0 and step>0:
-                old_lr = optimizer.param_groups[0]['lr']
-                scheduler.step()
-                new_lr = optimizer.param_groups[0]['lr']
-                print(f"[LR Update] Step {step}: {old_lr:.2e} -> {new_lr:.2e}")
+            # if scheduler is not None and step % scheduler_step_size == 0 and step>0:
+            #     old_lr = optimizer.param_groups[0]['lr']
+            #     scheduler.step()
+            #     new_lr = optimizer.param_groups[0]['lr']
+            #     print(f"[LR Update] Step {step}: {old_lr:.2e} -> {new_lr:.2e}")
             
             # Logging
             if step % 10 == 0:
