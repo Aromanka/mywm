@@ -615,6 +615,7 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     # Declare global variables at the start of the function
     global METADATA_DIM, CGM_DIM, ACTION_DIM, PRED_DIM, LABEL_LEN
     global METADATA_PAD_VALUE, CGM_PAD_VALUE, ACTION_PAD_VALUE, PRED_PAD_VALUE
+    global ACTION_DECAY_MINUTES
     
     p = argparse.ArgumentParser()
     p.add_argument("--input-jsonl", required=True, help="Input JSONL file path")
