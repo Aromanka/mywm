@@ -169,7 +169,7 @@ def compute_wm_loss(
     pred_hat = []
     for t in range(horizon):
         pred_t = wm.predict(zs[t], act[t], batch_size)[:, -pred_len: , :1].squeeze(-1)
-        print(f"[DEBUG] pred_t = {pred_t.shape}")
+        print(f"[DEBUG] t={t}, pred_t = {pred_t.shape}, pred_t.min() = {pred_t.min().item()}, pred_t.max() = {pred_t.max().item()}, pred_t.mean() = {pred_t.mean().item()}, pred_t.std() = {pred_t.std().item()}")
         pred_hat.append(pred_t)
     pred_hat = torch.stack(pred_hat, dim=0)
 
