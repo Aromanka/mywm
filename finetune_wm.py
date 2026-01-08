@@ -323,6 +323,7 @@ def train_world_model(
             
             # Update learning rate scheduler
             if scheduler is not None and step % scheduler_step_size == 0 and step>0:
+                print(f"scheduler step")
                 scheduler.step()
             
             # Always get current LR from optimizer to reflect actual learning rate
