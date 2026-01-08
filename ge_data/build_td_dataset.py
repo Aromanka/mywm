@@ -402,6 +402,7 @@ def build_long_trajectory_from_record(
                 # 将v[-1]设置为min((window_end-last_event.ts).minutes()/ACTION_DECAY_MINUTES, 1)
                 
                 delta_minutes = (window_end - last_event.ts).total_seconds() / 60.0
+                decay_value = delta_minutes / ACTION_DECAY_MINUTES
                 if not _is_finite(decay_value):
                     decay_value = 1.0
                 
