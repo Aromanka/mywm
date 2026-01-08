@@ -226,97 +226,58 @@ def _prepare_cgm_input(x: torch.Tensor) -> torch.Tensor:
     return x
 
 
-def predict_with_world_model(
-    wm: WorldModel,
-    cgm: torch.Tensor,
-    action: torch.Tensor,
-    pred_len: int,
-    horizon: int = 1,
-    batch_size: int = 1,
-):
+def test_forward_single_step(wm, obs_0, action_0, pred_gt):
     """
-    Perform multi-step inference with world model to predict future CGM values.
+    单步测试用 Forward 函数
     
     Args:
-        wm: WorldModel instance
-        cgm: (cgm_len,) or (batch_size, cgm_len) or (batch_size, cgm_len, 2) - past CGM values
-        action: (action_dim,) or (horizon, action_dim) - actions
-        pred_len: prediction length (pred_dim from ts_args)
-        horizon: number of steps to predict
-        batch_size: batch size for prediction
-    
+        wm: WorldModel 实例
+        obs_0: torch.Size([288, 2]) - 当前的 observation (CGM + Time)
+        action_0: torch.Size([12]) - 当前采取的 action
+        pred_gt: torch.Size([84]) - 未来的 ground truth (预测目标)
+        
     Returns:
-        pred_cgm: (horizon, pred_len) or (pred_len,) if horizon=1 - predicted CGM values
-        zs: (horizon+1, ...) - latent states
+        loss: 计算出的 MSE Loss
+        pred_hat: 模型预测的序列 (Shape: [84])
     """
-    device = cgm.device
     
-    # Prepare CGM input - handle both (cgm_len,) and (cgm_len, 2) formats
-    cgm_input = _prepare_cgm_input(cgm)  # (batch_size, cgm_len, 1)
+    # 1. 维度预处理：增加 Batch 维度 [1, ...]
+    # obs_0: [288, 2] -> [1, 288, 2]
+    cgm_input = obs_0.unsqueeze(0)
     
-    if cgm_input.shape[0] != batch_size:
-        # Reshape if needed
-        if cgm_input.shape[0] == 1 and batch_size > 1:
-            cgm_input = cgm_input.repeat(batch_size, 1, 1)
-        elif cgm_input.shape[0] > 1 and batch_size == 1:
-            cgm_input = cgm_input[:1]
+    # action_0: [12] -> [1, 12]
+    act_input = action_0.unsqueeze(0)
     
-    # Encode initial observation
-    z = wm.encode(None, cgm_input)  # (batch_size * num_features, seq_len, d_model)
+    # pred_gt: [84] -> [1, 84]
+    target = pred_gt.unsqueeze(0)
     
-    # Handle action - if single action, repeat for horizon
-    if action.ndim == 1:
-        if horizon > 1:
-            # Repeat action for horizon steps
-            action = action.unsqueeze(0).repeat(horizon, 1)  # (horizon, action_dim)
-        else:
-            action = action.unsqueeze(0)  # (1, action_dim)
-    
-    # Rollout latent states
-    zs = [z]
-    for t in range(horizon):
-        # Get action for this step
-        if action.ndim == 2 and action.shape[0] > 1:
-            act_t = action[t:t+1]  # (1, action_dim)
-        else:
-            act_t = action  # (1, action_dim)
-        
-        # Dynamics prediction
-        z_next = wm.next(z, act_t)  # (batch_size * num_features, seq_len, d_model)
-        zs.append(z_next)
-        z = z_next
-    
-    # Predict CGM values for each step
-    pred_cgm_list = []
-    for t in range(horizon):
-        z_t = zs[t]
-        if action.ndim == 2 and action.shape[0] > 1:
-            act_t = action[t:t+1]
-        else:
-            act_t = action
-        
-        # Predict future CGM values
-        print(f"z_t shape: {z_t.shape}")
-        print(f"act_t shape: {act_t.shape}")
-        print(f"batch_size: {batch_size}")
-        pred_t = wm.predict(z_t, act_t, batch_size)  # (batch_size, pred_len, n_vars)
-        # Extract last pred_len time steps and squeeze last dimension
-        # If n_vars=1, squeeze(-1) works; otherwise take first feature
-        if pred_t.shape[-1] == 1:
-            pred_t = pred_t[:, -pred_len:, :].squeeze(-1)  # (batch_size, pred_len)
-        else:
-            pred_t = pred_t[:, -pred_len:, 0]  # (batch_size, pred_len) - take first feature
-        pred_cgm_list.append(pred_t)
-    
-    pred_cgm = torch.stack(pred_cgm_list, dim=0)  # (horizon, batch_size, pred_len)
-    
-    # Remove batch dimension if batch_size=1
-    if batch_size == 1:
-        pred_cgm = pred_cgm.squeeze(1)  # (horizon, pred_len)
-        if horizon == 1:
-            pred_cgm = pred_cgm.squeeze(0)  # (pred_len,)
-    
-    return pred_cgm, zs
+    # 获取预测长度
+    pred_len = target.shape[1]
+
+    # 2. 模型推理 (Forward)
+    # 编码: 将 observation 编码为隐变量 z
+    # 对应原代码: z = wm.encode(None, cgm_0)
+    z = wm.encode(None, cgm_input)
+
+    # 预测: 基于隐变量 z 和当前动作 action 预测未来
+    # 对应原代码: pred_t = wm.predict(zs[t], act[t], batch_size)
+    # 注意: 这里不需要调用 wm.next，因为 wm.next 是用于推演 t+1 时刻的 z，
+    # 而 wm.predict 是基于当前 t 时刻的 z 和 a 进行预测。
+    pred_raw = wm.predict(z, act_input, batch_size=1)
+
+    # 3. 后处理预测结果
+    # 对应原代码: [:, -pred_len: , 0].squeeze(-1)
+    # 取最后 pred_len 长度，且通常取第0个特征 (CGM数值)
+    pred_hat = pred_raw[:, -pred_len:, 0] # Shape 变为 [1, 84]
+
+    # 4. 计算损失
+    # 简单计算 MSE Loss
+    loss = torch.nn.functional.mse_loss(pred_hat, target)
+
+    # 返回 loss 和 去除 batch 维度的预测结果
+    return loss, pred_hat.squeeze(0)
+
+
 
 
 def visualize_predictions(
@@ -560,8 +521,10 @@ def main():
             pred_gt = pred_gt.squeeze(-1)  # (pred_len,)
         else:
             # For multi-step, use predictions from t=1 to t=horizon+1
-            pred_gt = pred_batch[0, 1:args.horizon+1].to(device)  # (horizon, pred_len, 1)
-            pred_gt = pred_gt.squeeze(-1)  # (horizon, pred_len)
+            pred_gt_all = pred_batch[0, 1:args.horizon+1].to(device)  # (horizon, pred_len, 1)
+            pred_gt_all = pred_gt_all.squeeze(-1)  # (horizon, pred_len)
+            # For test_forward_single_step, use only first step
+            pred_gt = pred_gt_all[0]  # (pred_len,)
         
         # Extract CGM feature from obs_0 (index 0)
         cgm_past = obs_0[:, 0]  # (cgm_len,) - CGM feature only
@@ -574,54 +537,58 @@ def main():
         print(f"    pred_gt: {pred_gt.shape}")
         
         # Perform inference with normalized input (dataset is already normalized)
+        # Use test_forward_single_step function for prediction
         with torch.no_grad():
-            pred_pred_scaled, zs = predict_with_world_model(
+            loss_scaled, pred_pred_scaled = test_forward_single_step(
                 wm=wm,
-                cgm=obs_0,  # Pass full obs with both features
-                action=action_0,
-                pred_len=pred_len,
-                horizon=args.horizon,
-                batch_size=1,
+                obs_0=obs_0,  # (cgm_len, 2) - CGM + time features
+                action_0=action_0,  # (act_dim,)
+                pred_gt=pred_gt,  # (pred_len,) - single step ground truth
             )
         
-        # pred_pred_scaled is already in normalized scale
+        # pred_pred_scaled is already in normalized scale and has shape (pred_len,)
+        # For multi-step horizon, we only predict the first step here
+        if args.horizon > 1:
+            print(f"  Warning: horizon={args.horizon} > 1, but test_forward_single_step only predicts single step")
+            print(f"  Using first step prediction only")
+        
         # Denormalize prediction output (inverse transform)
-        if pred_pred_scaled.ndim == 1:
-            pred_pred_scaled = pred_pred_scaled.unsqueeze(0)  # (1, pred_len)
+        pred_pred_scaled_np = pred_pred_scaled.cpu().numpy().reshape(-1, 1)  # (pred_len, 1)
+        pred_pred_denorm = scaler.inverse_transform(pred_pred_scaled_np)  # (pred_len, 1)
+        pred_pred = torch.from_numpy(pred_pred_denorm).squeeze(-1)  # (pred_len,)
         
-        # Denormalize each horizon step
-        pred_pred_list = []
-        for h in range(pred_pred_scaled.shape[0]):
-            pred_h_scaled = pred_pred_scaled[h].cpu().numpy().reshape(-1, 1)  # (pred_len, 1)
-            pred_h = scaler.inverse_transform(pred_h_scaled)  # (pred_len, 1)
-            pred_pred_list.append(torch.from_numpy(pred_h).squeeze(-1))  # (pred_len,)
-        
-        pred_pred = torch.stack(pred_pred_list, dim=0)  # (horizon, pred_len)
-        if args.horizon == 1:
-            pred_pred = pred_pred.squeeze(0)  # (pred_len,)
+        # Print loss for debugging
+        print(f"  [DEBUG] Prediction loss (normalized): {loss_scaled.item():.6f}")
         
         # Denormalize ground truth for fair comparison
-        if pred_gt.ndim == 1:
-            pred_gt_np = pred_gt.cpu().numpy().reshape(-1, 1)  # (pred_len, 1)
-            pred_gt_denorm = scaler.inverse_transform(pred_gt_np)  # (pred_len, 1)
-            pred_gt_denorm = torch.from_numpy(pred_gt_denorm).squeeze(-1)  # (pred_len,)
-        else:
-            pred_gt_list = []
-            for h in range(pred_gt.shape[0]):
-                pred_h_np = pred_gt[h].cpu().numpy().reshape(-1, 1)  # (pred_len, 1)
+        # pred_gt is already (pred_len,) from above
+        pred_gt_np = pred_gt.cpu().numpy().reshape(-1, 1)  # (pred_len, 1)
+        pred_gt_denorm = scaler.inverse_transform(pred_gt_np)  # (pred_len, 1)
+        pred_gt_denorm = torch.from_numpy(pred_gt_denorm).squeeze(-1)  # (pred_len,)
+        
+        # If we had multi-step ground truth, store it for visualization
+        if args.horizon > 1:
+            # Get full ground truth for visualization
+            pred_gt_all = pred_batch[0, 1:args.horizon+1].to(device)  # (horizon, pred_len, 1)
+            pred_gt_all = pred_gt_all.squeeze(-1)  # (horizon, pred_len)
+            pred_gt_all_list = []
+            for h in range(pred_gt_all.shape[0]):
+                pred_h_np = pred_gt_all[h].cpu().numpy().reshape(-1, 1)  # (pred_len, 1)
                 pred_h_denorm = scaler.inverse_transform(pred_h_np)  # (pred_len, 1)
-                pred_gt_list.append(torch.from_numpy(pred_h_denorm).squeeze(-1))  # (pred_len,)
-            pred_gt_denorm = torch.stack(pred_gt_list, dim=0)  # (horizon, pred_len)
+                pred_gt_all_list.append(torch.from_numpy(pred_h_denorm).squeeze(-1))  # (pred_len,)
+            pred_gt_denorm_all = torch.stack(pred_gt_all_list, dim=0)  # (horizon, pred_len)
+        else:
+            pred_gt_denorm_all = pred_gt_denorm  # (pred_len,)
         
         # Debug: Output inference results dimensions
         print(f"  [DEBUG] Inference results dimensions:")
         print(f"    pred_pred: {pred_pred.shape}")
         print(f"    pred_gt_denorm: {pred_gt_denorm.shape}")
-        print(f"    zs: {len(zs)} latent states")
         
         # Calculate MSE for each prediction dimension (using denormalized values)
-        pred_pred_first = pred_pred[0] if pred_pred.ndim > 1 else pred_pred  # (pred_len,)
-        pred_gt_first = pred_gt_denorm[0] if pred_gt_denorm.ndim > 1 else pred_gt_denorm  # (pred_len,)
+        # pred_pred is already (pred_len,) from test_forward_single_step
+        pred_pred_first = pred_pred  # (pred_len,)
+        pred_gt_first = pred_gt_denorm  # (pred_len,)
         
         mse_per_dim = []
         for dim in range(min(pred_len, len(pred_gt_first))):
@@ -640,11 +607,20 @@ def main():
         cgm_past_denorm = torch.from_numpy(cgm_past_denorm).squeeze(-1)  # (cgm_len,)
         
         # Visualize with denormalized values (original scale)
+        # For visualization, ensure pred_pred has the same shape as pred_gt_denorm_all
+        if args.horizon > 1:
+            # If multi-step, only visualize first step (we only predicted first step)
+            pred_pred_viz = pred_pred.unsqueeze(0)  # (1, pred_len)
+            pred_gt_viz = pred_gt_denorm_all  # (horizon, pred_len)
+        else:
+            pred_pred_viz = pred_pred  # (pred_len,)
+            pred_gt_viz = pred_gt_denorm  # (pred_len,)
+        
         save_path = os.path.join(args.output_dir, f"batch_{batch_idx}_prediction.png")
         visualize_predictions(
             cgm=cgm_past_denorm,
-            pred_gt=pred_gt_denorm,
-            pred_pred=pred_pred,
+            pred_gt=pred_gt_viz,
+            pred_pred=pred_pred_viz,
             save_path=save_path,
             episode_idx=batch_idx,
             horizon=args.horizon,
