@@ -16,7 +16,7 @@ class ContextFusion(nn.Module):
         # a: [batch_size, act_dim]
         bsnm, seq_len, d_model = z.shape
         bs, _ = a.shape
-        z.reshape(bs, bsnm//bs, seq_len, d_model)
+        z = z.reshape(bs, bsnm//bs, seq_len, d_model)
         
         # 1. 计算调制参数
         # stats: [batch_size, d_model * 2]
