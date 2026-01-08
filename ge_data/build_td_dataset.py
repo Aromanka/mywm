@@ -350,8 +350,6 @@ def build_long_trajectory_from_record(
         # Second feature: normalized time (0-1)
         normalized_times = [normalize_time(dt) for dt in window_times]
         obs_long[i, :, 1] = torch.tensor(normalized_times, dtype=torch.float32)
-        if torch.isnan(obs_long[i, :, 1]).any():
-            raise ValueError(f"normalized_times contains NaN values")
     
     # L = M (each window corresponds to one prediction)
     L = M
@@ -457,6 +455,14 @@ def build_long_trajectory_from_record(
     action_long = torch.nan_to_num(action_long, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
     # Predictions: replace NaN/Inf with padding value
     pred_long = torch.nan_to_num(pred_long, nan=PRED_PAD_VALUE, posinf=PRED_PAD_VALUE, neginf=PRED_PAD_VALUE)
+
+    
+    if torch.isnan(obs_long).any():
+        raise ValueError(f"obs_long contains NaN values")
+    if torch.isnan(action_long).any():
+        raise ValueError(f"action_long contains NaN values")
+    if torch.isnan(pred_long).any():
+        raise ValueError(f"pred_long contains NaN values")
 
     return metadata_long, obs_long, action_long, pred_long
 
