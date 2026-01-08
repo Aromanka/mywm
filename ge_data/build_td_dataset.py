@@ -679,31 +679,31 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                 continue
             total += 1
             pbar.update(1)  # Update progress bar for each processed record
-            try:
-                rec = json.loads(line)
-                metadata_long, obs_long, action_long, pred_long = build_long_trajectory_from_record(
-                    rec, 
-                    future_window_minutes=args.future_window_minutes,
-                    pred_dim=PRED_DIM,  # Use the (possibly overridden) PRED_DIM value
-                    label_len=LABEL_LEN,  # Use the (possibly overridden) LABEL_LEN value
-                )
-                td_eps = chunk_long_trajectory_with_metadata_cgm(
-                    metadata_long=metadata_long,
-                    cgm_long=obs_long,  # Note: parameter name is cgm_long but it's actually obs_long now
-                    action_long=action_long,
-                    pred_long=pred_long,
-                    chunk_transitions=args.chunk_transitions,
-                    stride=args.stride,
-                    device=torch.device("cpu"),
-                )
-                episodes.append(td_eps)
-                
-                # Update progress bar description
-                pbar.set_description(f"Processing records | {total} records processed")
+            # try:
+            rec = json.loads(line)
+            metadata_long, obs_long, action_long, pred_long = build_long_trajectory_from_record(
+                rec, 
+                future_window_minutes=args.future_window_minutes,
+                pred_dim=PRED_DIM,  # Use the (possibly overridden) PRED_DIM value
+                label_len=LABEL_LEN,  # Use the (possibly overridden) LABEL_LEN value
+            )
+            td_eps = chunk_long_trajectory_with_metadata_cgm(
+                metadata_long=metadata_long,
+                cgm_long=obs_long,  # Note: parameter name is cgm_long but it's actually obs_long now
+                action_long=action_long,
+                pred_long=pred_long,
+                chunk_transitions=args.chunk_transitions,
+                stride=args.stride,
+                device=torch.device("cpu"),
+            )
+            episodes.append(td_eps)
+            
+            # Update progress bar description
+            pbar.set_description(f"Processing records | {total} records processed")
                     
-            except Exception as e:
-                bad += 1
-                print(f"[WARN] skip line {line_idx}: {e}")
+            # except Exception as e:
+            #     bad += 1
+            #     print(f"[WARN] skip line {line_idx}: {e}")
         
         pbar.close()
 
