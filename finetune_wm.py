@@ -300,27 +300,16 @@ def train_world_model(
             metadata_batch, cgm_batch, act_batch, pred_batch = batch
             if torch.isnan(act_batch).any():
                 raise ValueError(f"act_batch 1 contains NaN values")
-            print(f"cgm_batch_shape = {cgm_batch.shape}")
-            print(f"act_batch_shape = {act_batch.shape}")
-            print(f"pred_batch_shape = {pred_batch.shape}")
             metadata_batch = metadata_batch.squeeze(0)  # (batch, window, metadata_dim)
             cgm_batch = cgm_batch.squeeze(0)  # (batch, window, cgm_len, 1)
             act_batch = act_batch.squeeze(0)  # (batch, window, act_dim)
             pred_batch = pred_batch.squeeze(0)  # (batch, window, pred_len, 1)
-            print(f"cgm_batch_shape = {cgm_batch.shape}")
-            print(f"act_batch_shape = {act_batch.shape}")
-            print(f"pred_batch_shape = {pred_batch.shape}")
             
             # Permute to (window, batch, dim)
             metadata_batch = metadata_batch.permute(1, 0, 2).to(device)  # (window, batch, metadata_dim)
             cgm_batch = cgm_batch.permute(1, 0, 2, 3).to(device)  # (window, batch, cgm_dim, num_features)
             act_batch = act_batch.permute(1, 0, 2).to(device)  # (window, batch, act_dim)
             pred_batch = pred_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, pred_len)
-            print(f"cgm_batch_shape = {cgm_batch.shape}")
-            print(f"act_batch_shape = {act_batch.shape}")
-            print(f"pred_batch_shape = {pred_batch.shape}")
-            if torch.isnan(act_batch).any():
-                raise ValueError(f"act_batch 2 contains NaN values")
             
             # Forward pass
             optimizer.zero_grad()
