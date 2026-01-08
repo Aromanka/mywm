@@ -183,11 +183,11 @@ def compute_wm_loss(
     # print(f"[DEBUG]: pred.shape = {pred.shape}, pred_hat.shape = {pred_hat.shape}")
     # print(f"[DEBUG]: discount.shape = {discount.shape}, discount_mean = {discount.mean()}")
     # Debug print pred_hat and pred[1:] statistics (min, max, mean, std)
-    def print_tensor_stats(name, tensor):
-        print(f"[DEBUG] {name}: shape={tensor.shape}, min={tensor.min().item():.6f}, max={tensor.max().item():.6f}, mean={tensor.mean().item():.6f}, std={tensor.std().item():.6f}")
+    # def print_tensor_stats(name, tensor):
+    #     print(f"[DEBUG] {name}: shape={tensor.shape}, min={tensor.min().item():.6f}, max={tensor.max().item():.6f}, mean={tensor.mean().item():.6f}, std={tensor.std().item():.6f}")
 
-    print_tensor_stats("pred_hat", pred_hat)
-    print_tensor_stats("pred[1:]", pred[1:])
+    # print_tensor_stats("pred_hat", pred_hat)
+    # print_tensor_stats("pred[1:]", pred[1:])
     predict_loss = ((pred_hat - pred[1:]) ** 2 * discount).mean()
     # print(f"[DEBUG]: discount = {discount}, discount_mean = {discount.mean()}")
     
