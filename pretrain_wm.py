@@ -206,7 +206,8 @@ def train_world_model(
             # Dataset_WM returns (cgm_batch, pred_batch)
             # DataLoader with batch_size=1 adds an extra dimension, so we need to squeeze it
             # batch is a tuple: (cgm_batch, pred_batch) where each is (1, batch_size, cgm_len, 1)
-            cgm_batch, _ = batch  # cgm_batch: (1, batch_size, cgm_len, 1)
+            # cgm_batch, _ = batch  # cgm_batch: (1, batch_size, cgm_len, 1)
+            cgm_batch = batch  # cgm_batch: (1, batch_size, cgm_len, 1)
             cgm_batch = cgm_batch.squeeze(0)  # Remove first dimension: (batch_size, cgm_len, 1)
             cgm_batch = cgm_batch.to(device)
             

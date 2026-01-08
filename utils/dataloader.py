@@ -491,7 +491,7 @@ class Dataset_WM(Dataset):
                 pred_batch = self.pred_data[start_idx:end_idx]  # (batch, pred_len, 1)
                 return obs_batch, pred_batch
             else:
-                return obs_batch, None
+                return obs_batch
         
         # Finetune mode
         start_idx = index * self.batch_size
@@ -522,4 +522,4 @@ class Dataset_WM(Dataset):
             pred_batch = torch.stack(pred_list, dim=0)
             return metadata_batch, obs_batch, action_batch, pred_batch
         else:
-            return metadata_batch, obs_batch, action_batch, None
+            return metadata_batch, obs_batch, action_batch
