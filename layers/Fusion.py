@@ -43,7 +43,7 @@ class ContextFusion(nn.Module):
         # 逻辑：历史特征 z 被事件 a 缩放(加权)并偏移
         # 使用 1 + scale 是为了形成残差结构，若 scale 为 0 则保持原样
         z_fused = z * (1 + scale) + shift
+        z_fused = z_fused.reshape(bsnm, seq_len, d_model)
         print(f"[DEBUG FUSION] out_z = {z_fused.shape}")
-        z = z.reshape(bsnm, seq_len, d_model)
         
         return z_fused
