@@ -296,7 +296,7 @@ def train_world_model(
             
             # Permute to (window, batch, dim)
             metadata_batch = metadata_batch.permute(1, 0, 2).to(device)  # (window, batch, metadata_dim)
-            cgm_batch = cgm_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, cgm_dim)
+            cgm_batch = cgm_batch.permute(1, 0, 2).to(device)  # (window, batch, cgm_dim)
             act_batch = act_batch.permute(1, 0, 2).to(device)  # (window, batch, act_dim)
             pred_batch = pred_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, pred_len)
             
