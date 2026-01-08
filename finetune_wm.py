@@ -283,6 +283,11 @@ def train_world_model(
             # action: (1, batch, window, act_dim)
             # pred: (1, batch, window, pred_len, 1)
             metadata_batch, cgm_batch, act_batch, pred_batch = batch
+        
+            if cgm_batch.mean() > 2.3:
+                print(f"Abnormal CGM Mean: {cgm_batch.mean()}, skip this batch")
+                continue
+            
             metadata_batch = metadata_batch.squeeze(0)  # (batch, window, metadata_dim)
             cgm_batch = cgm_batch.squeeze(0)  # (batch, window, cgm_len, 1)
             act_batch = act_batch.squeeze(0)  # (batch, window, act_dim)
