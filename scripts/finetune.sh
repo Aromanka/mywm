@@ -2,7 +2,7 @@ python finetune_wm.py \
     --data encoded_data/dataset_3.pt \
     --output-dir checkpoints/v2 \
     --train-epochs 2 \
-    --batch-size 256 \
+    --batch-size 128 \
     --horizon 32 \
     --lr 2e-5 \
     --device cuda \
