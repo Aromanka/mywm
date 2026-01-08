@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
 """
-Test script for World Model inference and visualization (new version).
+Test script for World Model inference and visualization (aligned with finetune_wm.py).
 
-This script loads a trained world model, samples data from the dataset,
+This script loads a trained world model, uses Dataset_WM to load data (same as training),
 performs multi-step inference to predict future CGM values, and visualizes the results.
-
-The model predicts the next pred_dim time steps given:
-- Past cgm_dim time steps of CGM values
-- Current action (optional, ignored in new version)
 
 Usage:
     python test_wm_2.py \
         --data encoded_data/dataset_2.pt \
-        --checkpoint checkpoints/wm_final.pt \
+        --checkpoint checkpoints/finetune/wm_final.pt \
         --output-dir logs \
-        --num-samples 3
+        --num-samples 3 \
+        --horizon 1
 """
 
 import argparse
@@ -29,7 +26,7 @@ import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend for server environments
 import matplotlib.pyplot as plt
 import numpy as np
-from tensordict import TensorDict
+from torch.utils.data import DataLoader
 
 # Add parent directory to path to import PWM utilities
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -41,38 +38,9 @@ except ImportError:
     # Fallback: try importing as module
     from mywm.world_model import WorldModel
 
-# Import data scaler for normalization
-try:
-    from utils.tools import CGMDataScaler
-except ImportError:
-    # Fallback: try importing from current directory
-    try:
-        sys.path.insert(0, str(Path(__file__).parent))
-        from utils.tools import CGMDataScaler
-    except ImportError:
-        # Last fallback: try from parent directory
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from utils.tools import CGMDataScaler
-
-
-def load_dataset(path: str):
-    """Load preprocessed dataset."""
-    print(f"Loading dataset from: {path}")
-    dataset = torch.load(path, weights_only=False)
-    print(f"Dataset keys: {list(dataset.keys())}")
-    if isinstance(dataset, TensorDict):
-        metadata = dataset["metadata"]
-        cgm = dataset["cgm"]
-        action = dataset["action"]
-        pred = dataset["pred"]
-    else:
-        metadata = dataset["metadata"]
-        cgm = dataset["cgm"]
-        action = dataset["action"]
-        pred = dataset["pred"]
-    
-    print(f"Shapes: metadata={metadata.shape}, cgm={cgm.shape}, action={action.shape}, pred={pred.shape}")
-    return metadata, cgm, action, pred
+# Import Dataset_WM and tools (same as finetune_wm.py)
+from utils.dataloader import Dataset_WM
+from utils.tools import CGMDataScaler
 
 
 def create_ts_args(
@@ -227,14 +195,28 @@ def load_world_model_from_checkpoint(
 
 
 def _prepare_cgm_input(x: torch.Tensor) -> torch.Tensor:
-    """Prepare CGM input for encoding."""
+    """
+    Prepare CGM input for encoding.
+    
+    Args:
+        x: (cgm_len,) or (batch_size, cgm_len) or (batch_size, cgm_len, 2)
+           If 2D with shape (batch_size, cgm_len), assumes only CGM feature
+           If 3D with shape (batch_size, cgm_len, 2), extracts CGM feature (index 0)
+    
+    Returns:
+        x: (batch_size, cgm_len, 1) - CGM feature only
+    """
+    if len(x.shape) == 1:
+        x = x.unsqueeze(0)  # (1, cgm_len)
+    
     if len(x.shape) == 2:
-        a, b = x.shape
-        x = x.reshape(a, b, 1)
+        # (batch_size, cgm_len) - add feature dimension
+        x = x.unsqueeze(-1)  # (batch_size, cgm_len, 1)
     elif len(x.shape) == 3:
-        a, b, c = x.shape
-        x = x.reshape(a*b, c, 1)
-    return x  # (batch_size, cgm_dim, 1) or (batch_size * num_features, cgm_dim, 1)
+        # (batch_size, cgm_len, 2) - extract CGM feature (index 0)
+        x = x[:, :, 0:1]  # (batch_size, cgm_len, 1)
+    
+    return x
 
 
 def predict_with_world_model(
@@ -250,27 +232,30 @@ def predict_with_world_model(
     
     Args:
         wm: WorldModel instance
-        cgm: (cgm_dim,) or (batch_size, cgm_dim) - past CGM values
+        cgm: (cgm_len,) or (batch_size, cgm_len) or (batch_size, cgm_len, 2) - past CGM values
         action: (action_dim,) or (horizon, action_dim) - actions
-        pred_len: prediction length
+        pred_len: prediction length (pred_dim from ts_args)
         horizon: number of steps to predict
         batch_size: batch size for prediction
     
     Returns:
-        pred_cgm: (horizon, pred_len) - predicted CGM values
+        pred_cgm: (horizon, pred_len) or (pred_len,) if horizon=1 - predicted CGM values
         zs: (horizon+1, ...) - latent states
     """
     device = cgm.device
     
-    # Ensure inputs are 2D for batch processing
-    if cgm.ndim == 1:
-        cgm = cgm.unsqueeze(0)  # (1, cgm_dim)
+    # Prepare CGM input - handle both (cgm_len,) and (cgm_len, 2) formats
+    cgm_input = _prepare_cgm_input(cgm)  # (batch_size, cgm_len, 1)
     
-    # Prepare CGM input
-    cgm_input = _prepare_cgm_input(cgm)  # (1, cgm_dim, 1)
+    if cgm_input.shape[0] != batch_size:
+        # Reshape if needed
+        if cgm_input.shape[0] == 1 and batch_size > 1:
+            cgm_input = cgm_input.repeat(batch_size, 1, 1)
+        elif cgm_input.shape[0] > 1 and batch_size == 1:
+            cgm_input = cgm_input[:1]
     
     # Encode initial observation
-    z = wm.encode(None, cgm_input)  # (1 * num_features, seq_len, d_model)
+    z = wm.encode(None, cgm_input)  # (batch_size * num_features, seq_len, d_model)
     
     # Handle action - if single action, repeat for horizon
     if action.ndim == 1:
@@ -289,8 +274,8 @@ def predict_with_world_model(
         else:
             act_t = action  # (1, action_dim)
         
-        # Dynamics prediction (action is ignored in new version)
-        z_next = wm.next(z, act_t)  # (1 * num_features, seq_len, d_model)
+        # Dynamics prediction
+        z_next = wm.next(z, act_t)  # (batch_size * num_features, seq_len, d_model)
         zs.append(z_next)
         z = z_next
     
@@ -318,6 +303,8 @@ def predict_with_world_model(
     # Remove batch dimension if batch_size=1
     if batch_size == 1:
         pred_cgm = pred_cgm.squeeze(1)  # (horizon, pred_len)
+        if horizon == 1:
+            pred_cgm = pred_cgm.squeeze(0)  # (pred_len,)
     
     return pred_cgm, zs
 
@@ -411,16 +398,20 @@ def visualize_predictions(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Test World Model inference and visualization (new version)")
+    parser = argparse.ArgumentParser(description="Test World Model inference and visualization (aligned with finetune_wm.py)")
     parser.add_argument("--data", required=True, help="Path to preprocessed dataset .pt file")
     parser.add_argument("--checkpoint", required=True, help="Path to trained world model checkpoint")
     parser.add_argument("--output-dir", default="logs", help="Output directory for visualizations")
-    parser.add_argument("--num-samples", type=int, default=3, help="Number of episodes to sample and visualize")
+    parser.add_argument("--num-samples", type=int, default=3, help="Number of samples to visualize")
     parser.add_argument("--device", default="cuda", help="Device (cuda/cpu)")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for sampling")
     parser.add_argument("--horizon", type=int, default=1, help="Number of steps to predict")
-    parser.add_argument("--input-len", type=int, default=None, help="Input sequence length (default: infer from cgm_dim)")
-    parser.add_argument("--pred-len", type=int, default=None, help="Prediction length (default: infer from dataset)")
+    parser.add_argument("--batch-size", type=int, default=1, help="Batch size for Dataset_WM (should be 1 for testing)")
+    
+    # TimeDART config (same as finetune_wm.py)
+    parser.add_argument("--input-len", type=int, default=None, help="Input sequence length (default: infer from checkpoint)")
+    parser.add_argument("--pred-len", type=int, default=None, help="Prediction length (default: infer from checkpoint)")
+    parser.add_argument("--label-len", type=int, default=0, help="Label length (default: 0)")
     
     args = parser.parse_args()
     
@@ -435,106 +426,151 @@ def main():
     # Create output directory
     os.makedirs(args.output_dir, exist_ok=True)
     
-    # Load dataset
-    metadata, cgm, action, pred = load_dataset(args.data)
+    # Load checkpoint first to get ts_args and dimensions
+    print(f"Loading checkpoint from: {args.checkpoint}")
+    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
     
-    # Infer dimensions - handle both 3D and 4D shapes
-    N, _, metadata_dim = metadata.shape
-    
-    # Handle cgm: could be (N, T, cgm_dim) or (N, T, cgm_dim, 1)
-    if cgm.ndim == 4:
-        _, _, cgm_dim, _ = cgm.shape
-        # Squeeze last dimension for easier handling
-        cgm = cgm.squeeze(-1)  # (N, T, cgm_dim)
+    # Load ts_args from checkpoint
+    ts_args = load_ts_args_from_checkpoint(checkpoint, device)
+    if ts_args is None:
+        # Create ts_args from provided arguments
+        if args.input_len is None:
+            args.input_len = 336  # default
+        if args.pred_len is None:
+            args.pred_len = 96  # default
+        
+        ts_args = create_ts_args(
+            input_len=args.input_len,
+            pred_len=args.pred_len,
+            device=device,
+            task_name="finetune",
+        )
+        print("Warning: ts_args not found in checkpoint, using provided/default values")
     else:
-        _, _, cgm_dim = cgm.shape
+        print("Successfully loaded ts_args from checkpoint")
     
-    # Handle action: (N, T, act_dim)
-    _, _, act_dim = action.shape
+    # Load dimensions from checkpoint
+    metadata_dim = checkpoint.get("metadata_dim", None)
+    cgm_dim = checkpoint.get("cgm_dim", None)
+    action_dim = checkpoint.get("action_dim", None)
+    pred_dim = checkpoint.get("pred_dim", None)
     
-    # Handle pred: could be (N, T, pred_dim) or (N, T, pred_dim, 1)
-    if pred.ndim == 4:
-        _, _, pred_dim, _ = pred.shape
-        # Squeeze last dimension for easier handling
-        pred = pred.squeeze(-1)  # (N, T, pred_dim)
-    else:
-        _, _, pred_dim = pred.shape
+    # Create Dataset_WM (same as finetune_wm.py)
+    print("Creating Dataset_WM (finetune mode)...")
+    pred_len_for_dataset = ts_args.pred_len + ts_args.label_len
+    print(f"Using pred_len={pred_len_for_dataset} for Dataset_WM (pred_len={ts_args.pred_len} + label_len={ts_args.label_len})")
     
-    print(f"Dataset: {N} episodes")
-    print(f"Dimensions: metadata={metadata_dim}, cgm={cgm_dim}, action={act_dim}, pred={pred_dim}")
+    test_dataset = Dataset_WM(
+        data_path=args.data,
+        mode='finetune',
+        batch_size=args.batch_size,
+        horizon=args.horizon,
+        cgm_len=ts_args.input_len,
+        pred_len=pred_len_for_dataset,
+        scale=True,  # Same as training
+    )
+    
+    # Infer dimensions from dataset if not in checkpoint
+    if metadata_dim is None:
+        metadata_dim = test_dataset.metadata.shape[-1]
+    if cgm_dim is None:
+        cgm_dim = test_dataset.obs.shape[2]
+    if action_dim is None:
+        action_dim = test_dataset.action.shape[-1]
+    if pred_dim is None:
+        pred_dim = test_dataset.pred.shape[-2]
+    
+    print(f"Dimensions: metadata={metadata_dim}, cgm={cgm_dim}, action={action_dim}, pred={pred_dim}")
+    print(f"Dataset: {test_dataset.N} episodes, {test_dataset.segments_per_episode} segments per episode")
     
     # Load world model
-    # Dimensions can be loaded from checkpoint if available
-    wm, ts_args = load_world_model_from_checkpoint(
+    wm, _ = load_world_model_from_checkpoint(
         checkpoint_path=args.checkpoint,
         metadata_dim=metadata_dim,
         cgm_dim=cgm_dim,
-        action_dim=act_dim,
+        action_dim=action_dim,
         pred_dim=pred_dim,
         device=device,
-        input_len=args.input_len,
-        pred_len=args.pred_len,
+        input_len=ts_args.input_len,
+        pred_len=ts_args.pred_len,
     )
     
-    # Use pred_len from ts_args
+    # Use pred_len from ts_args (this is pred_dim, not pred_len_for_dataset)
     pred_len = ts_args.pred_len
     
-    # Initialize data scaler for normalization (same as training)
-    scaler = CGMDataScaler()
-    print("Initialized CGMDataScaler for data normalization")
+    # Get scaler from dataset (same as training)
+    scaler = test_dataset.scaler
+    print("Using CGMDataScaler from Dataset_WM (same as training)")
     
-    # Sample random episodes
-    num_samples = min(args.num_samples, N)
-    sample_indices = torch.randperm(N)[:num_samples].tolist()
+    # Create DataLoader
+    test_loader = DataLoader(
+        test_dataset,
+        batch_size=1,  # Always 1 for testing
+        shuffle=False,
+        num_workers=0,
+        pin_memory=True if device.type == 'cuda' else False,
+    )
     
-    print(f"\nSampling {num_samples} episodes: {sample_indices}")
+    # Sample random batches
+    num_samples = min(args.num_samples, len(test_loader))
+    sample_indices = torch.randperm(len(test_loader))[:num_samples].tolist()
+    
+    print(f"\nSampling {num_samples} batches: {sample_indices}")
     print("=" * 80)
     
-    # Process each sampled episode
-    for i, episode_idx in enumerate(sample_indices):
-        print(f"\nProcessing episode {episode_idx} ({i+1}/{num_samples})...")
+    # Process each sampled batch
+    for i, batch_idx in enumerate(sample_indices):
+        print(f"\nProcessing batch {batch_idx} ({i+1}/{num_samples})...")
         
-        # Extract episode data
-        metadata_ep = metadata[episode_idx].to(device)
-        cgm_ep = cgm[episode_idx].to(device)
-        action_ep = action[episode_idx].to(device)
-        pred_ep = pred[episode_idx].to(device)
+        # Get batch from dataset
+        batch = test_dataset[batch_idx]
+        metadata_batch, obs_batch, action_batch, pred_batch = batch
         
-        # Use default time step index 1
-        t = 1
+        # Dataset returns shapes:
+        # metadata: (batch, window, metadata_dim)
+        # obs: (batch, window, cgm_len, 2) - first feature: CGM, second feature: normalized time
+        # action: (batch, window, act_dim)
+        # pred: (batch, window, pred_len, 1)
         
-        # Extract current observation at time step 1:
-        # - cgm[1] is past cgm_dim time steps of CGM values (shape: cgm_dim)
-        # - action[1] is current action
-        # - pred[1] is ground truth prediction for next pred_dim time steps
+        # Use first sample in batch and first time step (t=0) as starting point
+        # We'll predict from t=0 to t=horizon
+        metadata_0 = metadata_batch[0, 0].to(device)  # (metadata_dim,)
+        obs_0 = obs_batch[0, 0].to(device)  # (cgm_len, 2) - CGM + time features
+        action_0 = action_batch[0, 0].to(device)  # (act_dim,)
         
-        # Get past CGM values: cgm[1] already contains past cgm_dim time steps
-        # Note: Dataset data is already normalized if scale=True was used during training
-        cgm_past = cgm_ep[t]  # (cgm_dim,) - already normalized
+        # Ground truth: pred[0, 1] is the prediction target for step 1
+        # For horizon=1, we predict from t=0 to t=1
+        if args.horizon == 1:
+            pred_gt = pred_batch[0, 1].to(device)  # (pred_len, 1)
+            pred_gt = pred_gt.squeeze(-1)  # (pred_len,)
+        else:
+            # For multi-step, use predictions from t=1 to t=horizon+1
+            pred_gt = pred_batch[0, 1:args.horizon+1].to(device)  # (horizon, pred_len, 1)
+            pred_gt = pred_gt.squeeze(-1)  # (horizon, pred_len)
         
-        # Get current action
-        action_curr = action_ep[t]  # (action_dim,)
-        pred_gt = pred_ep[t]  # (pred_dim,) - already normalized
+        # Extract CGM feature from obs_0 (index 0)
+        cgm_past = obs_0[:, 0]  # (cgm_len,) - CGM feature only
         
         # Debug output
         print(f"  [DEBUG] Data dimensions:")
+        print(f"    obs_0: {obs_0.shape} (cgm_len={ts_args.input_len}, 2 features)")
         print(f"    cgm_past: {cgm_past.shape}")
-        print(f"    action_curr: {action_curr.shape}")
+        print(f"    action_0: {action_0.shape}")
         print(f"    pred_gt: {pred_gt.shape}")
         
         # Perform inference with normalized input (dataset is already normalized)
         with torch.no_grad():
             pred_pred_scaled, zs = predict_with_world_model(
                 wm=wm,
-                cgm=cgm_past,
-                action=action_curr,
+                cgm=obs_0,  # Pass full obs with both features
+                action=action_0,
                 pred_len=pred_len,
                 horizon=args.horizon,
                 batch_size=1,
             )
         
+        # pred_pred_scaled is already in normalized scale
         # Denormalize prediction output (inverse transform)
-        # pred_pred_scaled: (horizon, pred_len) or (pred_len,)
         if pred_pred_scaled.ndim == 1:
             pred_pred_scaled = pred_pred_scaled.unsqueeze(0)  # (1, pred_len)
         
@@ -549,27 +585,33 @@ def main():
         if args.horizon == 1:
             pred_pred = pred_pred.squeeze(0)  # (pred_len,)
         
-        # Also denormalize ground truth for fair comparison and visualization
-        pred_gt_np = pred_gt.cpu().numpy().reshape(-1, 1)  # (pred_dim, 1)
-        # pred_gt_denorm = scaler.inverse_transform(pred_gt_np)  # (pred_dim, 1)
-        pred_gt_denorm = torch.from_numpy(pred_gt_np).squeeze(-1)  # (pred_dim,)
+        # Denormalize ground truth for fair comparison
+        if pred_gt.ndim == 1:
+            pred_gt_np = pred_gt.cpu().numpy().reshape(-1, 1)  # (pred_len, 1)
+            pred_gt_denorm = scaler.inverse_transform(pred_gt_np)  # (pred_len, 1)
+            pred_gt_denorm = torch.from_numpy(pred_gt_denorm).squeeze(-1)  # (pred_len,)
+        else:
+            pred_gt_list = []
+            for h in range(pred_gt.shape[0]):
+                pred_h_np = pred_gt[h].cpu().numpy().reshape(-1, 1)  # (pred_len, 1)
+                pred_h_denorm = scaler.inverse_transform(pred_h_np)  # (pred_len, 1)
+                pred_gt_list.append(torch.from_numpy(pred_h_denorm).squeeze(-1))  # (pred_len,)
+            pred_gt_denorm = torch.stack(pred_gt_list, dim=0)  # (horizon, pred_len)
         
         # Debug: Output inference results dimensions
         print(f"  [DEBUG] Inference results dimensions:")
         print(f"    pred_pred: {pred_pred.shape}")
+        print(f"    pred_gt_denorm: {pred_gt_denorm.shape}")
         print(f"    zs: {len(zs)} latent states")
         
         # Calculate MSE for each prediction dimension (using denormalized values)
-        # Use first horizon step for comparison
         pred_pred_first = pred_pred[0] if pred_pred.ndim > 1 else pred_pred  # (pred_len,)
-        min_len = min(pred_dim, pred_len)
+        pred_gt_first = pred_gt_denorm[0] if pred_gt_denorm.ndim > 1 else pred_gt_denorm  # (pred_len,)
         
         mse_per_dim = []
-        for dim in range(min_len):
-            # Only compare where ground truth is valid (not padding)
-            # Note: pred_gt_denorm is already denormalized
-            if pred_gt_denorm[dim] != -1.0 and torch.isfinite(pred_gt_denorm[dim]) and torch.isfinite(pred_pred_first[dim]):
-                mse = ((pred_pred_first[dim] - pred_gt_denorm[dim]) ** 2).item()
+        for dim in range(min(pred_len, len(pred_gt_first))):
+            if torch.isfinite(pred_gt_first[dim]) and torch.isfinite(pred_pred_first[dim]):
+                mse = ((pred_pred_first[dim] - pred_gt_first[dim]) ** 2).item()
                 mse_per_dim.append(mse)
             else:
                 mse_per_dim.append(float('nan'))
@@ -577,19 +619,19 @@ def main():
         print(f"  MSE per dimension (denormalized): {[f'{m:.4f}' if not np.isnan(m) else 'N/A' for m in mse_per_dim[:10]]}...")
         print(f"  Average MSE (denormalized): {np.nanmean(mse_per_dim):.4f}")
         
-        # Denormalize CGM past for visualization (dataset is already normalized)
-        cgm_past_np = cgm_past.cpu().numpy().reshape(-1, 1)  # (cgm_dim, 1)
-        # cgm_past_denorm = scaler.inverse_transform(cgm_past_np)  # (cgm_dim, 1)
-        cgm_past_denorm = torch.from_numpy(cgm_past_np).squeeze(-1)  # (cgm_dim,)
+        # Denormalize CGM past for visualization
+        cgm_past_np = cgm_past.cpu().numpy().reshape(-1, 1)  # (cgm_len, 1)
+        cgm_past_denorm = scaler.inverse_transform(cgm_past_np)  # (cgm_len, 1)
+        cgm_past_denorm = torch.from_numpy(cgm_past_denorm).squeeze(-1)  # (cgm_len,)
         
         # Visualize with denormalized values (original scale)
-        save_path = os.path.join(args.output_dir, f"episode_{episode_idx}_prediction.png")
+        save_path = os.path.join(args.output_dir, f"batch_{batch_idx}_prediction.png")
         visualize_predictions(
             cgm=cgm_past_denorm,
             pred_gt=pred_gt_denorm,
             pred_pred=pred_pred,
             save_path=save_path,
-            episode_idx=episode_idx,
+            episode_idx=batch_idx,
             horizon=args.horizon,
         )
     
