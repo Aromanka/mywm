@@ -171,6 +171,8 @@ def action_vector_from_meal(
         # Convert nutrition list to tensor and sum
         try:
             nutrition_tensor = torch.tensor(total_nutritions, dtype=torch.float32)[2:]
+            # Replace NaN/Inf in nutrition_tensor before adding to action_vec
+            nutrition_tensor = torch.nan_to_num(nutrition_tensor, nan=0.0, posinf=0.0, neginf=0.0)
             # Ensure the tensor has the right length
             if nutrition_tensor.shape[0] <= ACTION_DIM:
                 action_vec[:nutrition_tensor.shape[0]] += nutrition_tensor
@@ -397,12 +399,16 @@ def build_long_trajectory_from_record(
             if events_in_window:
                 last_event = events_in_window[-1]  # Last event in the window
                 v = last_event.vec
-                # 将v[-1]设置为min((window_end-ev.ts).minutes()/ACTION_DECAY_MINUTES, 1)
+                # 将v[-1]设置为min((window_end-last_event.ts).minutes()/ACTION_DECAY_MINUTES, 1)
                 
-                delta_minutes = (window_end - ev.ts).total_seconds() / 60.0
-                decay_value = 1 - min(delta_minutes / ACTION_DECAY_MINUTES, 1.0)
+                delta_minutes = (window_end - last_event.ts).total_seconds() / 60.0
+                if not _is_finite(decay_value):
+                    decay_value = 1.0
+                
                 v = v.clone()
-                v[-1] = decay_value
+                # Ensure v has at least one element before accessing v[-1]
+                if v.numel() > 0:
+                    v[-1] = decay_value
                 # if v.numel() < act_dim:
                 #     # Should not happen if action_vector_from_meal always returns ACTION_DIM
                 #     tmp = torch.zeros((act_dim,), dtype=torch.float32)
@@ -553,8 +559,8 @@ def chunk_long_trajectory_with_metadata_cgm(
 
     metadata = torch.empty((num_chunks, T, metadata_dim), dtype=torch.float32, device=device)
     obs = torch.empty((num_chunks, T, cgm_dim, 2), dtype=torch.float32, device=device)
-    action = torch.full((num_chunks, T, act_dim), float("nan"), dtype=torch.float32, device=device)
-    pred = torch.full((num_chunks, T, pred_total_dim, 1), float("nan"), dtype=torch.float32, device=device)
+    action = torch.full((num_chunks, T, act_dim), float(0), dtype=torch.float32, device=device)
+    pred = torch.full((num_chunks, T, pred_total_dim, 1), float(0), dtype=torch.float32, device=device)
 
     # Fill chunks
     for i in range(num_chunks):
@@ -569,10 +575,23 @@ def chunk_long_trajectory_with_metadata_cgm(
             # should not happen given num_chunks formula, but keep it safe
             break
 
+        # Clean NaN/Inf values before converting to device and assigning
+        # This is a safety check in case action_long contains NaN despite previous cleanup
+        # act_chunk = torch.nan_to_num(act_chunk, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
+        # pred_chunk = torch.nan_to_num(pred_chunk, nan=PRED_PAD_VALUE, posinf=PRED_PAD_VALUE, neginf=PRED_PAD_VALUE)
+        # metadata_chunk = torch.nan_to_num(metadata_chunk, nan=METADATA_PAD_VALUE, posinf=METADATA_PAD_VALUE, neginf=METADATA_PAD_VALUE)
+        # # For obs_chunk: CGM feature (index 0) uses CGM_PAD_VALUE, time feature (index 1) uses 0.0
+        # obs_chunk[:, :, 0] = torch.nan_to_num(obs_chunk[:, :, 0], nan=CGM_PAD_VALUE, posinf=CGM_PAD_VALUE, neginf=CGM_PAD_VALUE)
+        # obs_chunk[:, :, 1] = torch.nan_to_num(obs_chunk[:, :, 1], nan=0.0, posinf=0.0, neginf=0.0)
+
         metadata[i] = metadata_chunk.to(device=device, dtype=torch.float32)
         obs[i] = obs_chunk.to(device=device, dtype=torch.float32)
         action[i, 1:] = act_chunk.to(device=device, dtype=torch.float32)
         pred[i, 1:] = pred_chunk.to(device=device, dtype=torch.float32)
+    
+    # Final safety check: ensure no NaN values in action (excluding the placeholder at index 0)
+    if torch.isnan(action[:, 1:]).any():
+        raise ValueError(f"action data contains NaN values after chunking (excluding placeholder at index 0)")
     if torch.isnan(action).any():
         raise ValueError(f"raw action data contains NaN values when chunking")
 
