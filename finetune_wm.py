@@ -284,10 +284,10 @@ def train_world_model(
             # pred: (1, batch, window, pred_len, 1)
             metadata_batch, cgm_batch, act_batch, pred_batch = batch
         
-            if cgm_batch.mean() > 2.3:
+            if cgm_batch.mean() > 2.2:
                 print(f"Abnormal CGM Mean: {cgm_batch.mean()}, skip this batch")
                 continue
-            
+
             metadata_batch = metadata_batch.squeeze(0)  # (batch, window, metadata_dim)
             cgm_batch = cgm_batch.squeeze(0)  # (batch, window, cgm_len, 1)
             act_batch = act_batch.squeeze(0)  # (batch, window, act_dim)
@@ -315,16 +315,18 @@ def train_world_model(
                 grad_norm_val = clip_grad_norm_(wm.parameters(), grad_norm)
                 optimizer.step()
             
-            # Get current learning rate (scheduler will be updated at end of epoch)
-            if scheduler is not None and step % scheduler_step_size == 0 and step>0:
-                scheduler.step()
-                current_lr = optimizer.param_groups[0]['lr']
-            
             step += 1
             epoch_loss += loss.item()
             epoch_dyn_loss += dyn_loss
             epoch_pred_loss += pred_loss
             num_batches_in_epoch += 1
+            
+            # Update learning rate scheduler
+            if scheduler is not None and step % scheduler_step_size == 0 and step>0:
+                scheduler.step()
+            
+            # Always get current LR from optimizer to reflect actual learning rate
+            current_lr = optimizer.param_groups[0]['lr']
             
             # Logging
             if step % 10 == 0:
@@ -355,12 +357,6 @@ def train_world_model(
                 )
                 
                 last_log_time = current_time
-        
-            # Update learning rate scheduler at end of epoch (not per batch!)
-            if scheduler is not None and step % scheduler_step_size == 0 and step>0:
-                scheduler.step()
-                current_lr = optimizer.param_groups[0]['lr']
-                # print(f"Epoch {epoch+1} completed - Learning rate updated to: {current_lr:.2e}")
         
         # Epoch summary
         avg_epoch_loss = epoch_loss / num_batches_in_epoch
