@@ -39,7 +39,7 @@ def load_dataset(path: str):
     print(f"Loading dataset from: {path}")
     dataset = torch.load(path, weights_only=False)
     print(f"Dataset keys: {list(dataset.keys())}")
-    print(f"Shapes: metadata={dataset['metadata'].shape}, cgm={dataset['cgm'].shape}, action={dataset['action'].shape}, predict={dataset['pred'].shape}")
+    print(f"Shapes: metadata={dataset['metadata'].shape}, cgm={dataset['obs'].shape}, action={dataset['action'].shape}, predict={dataset['pred'].shape}")
     return dataset
 
 
