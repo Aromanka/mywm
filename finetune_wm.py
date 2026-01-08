@@ -113,44 +113,23 @@ def compute_wm_loss(
     
     Returns:
         total_loss, dynamics_loss, reward_loss
-    """
-    # Timer checkpoint: function start
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_start = time.time()
-    
+    """    
     # todo: 检查累积loss
     # obs = torch.cat([metadata, cgm], dim=-1)
     horizon_full, batch_size, _, cgm_features = cgm.shape
     assert horizon_full >= 2, "Need at least horizon+1 observations"
     horizon = horizon_full - 1  # Actual horizon for transitions
-    if torch.isnan(cgm).any():
-        raise ValueError(f"cgm contains NaN values")
-    if torch.isnan(act).any():
-        raise ValueError(f"act contains NaN values")
-    if torch.isnan(pred).any():
-        raise ValueError(f"pred contains NaN values")
     
     discount = (
         (gamma ** torch.arange(horizon, device=cgm.device))
         .view((horizon, 1, 1))
     )
     
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_after_init = time.time()
-    print(f"[TIMING] Initialization: {t_after_init - t_start:.4f}s")
-    
     def _prepare_cgm_input(x: torch.Tensor) -> torch.Tensor:
         if len(x.shape) == 2:
             a, b = x.shape
             x = x.reshape(a, b, 1)
         return x  # (a*b, c, 1)
-    
-    # Compute targets: encode next observations（保持原逻辑，只编码起点和后续整体）
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_encode_start = time.time()
     
     with torch.no_grad():
         next_z = []
@@ -159,27 +138,8 @@ def compute_wm_loss(
             next_z.append(wm.encode(None, cgm_i))
         next_z = torch.stack(next_z, dim=0)
     
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_encode_end = time.time()
-    print(f"[TIMING] Encode next observations (horizon={horizon}): {t_encode_end - t_encode_start:.4f}s")
-    
-    # Latent rollout（保持原逻辑，仅编码首步）
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_encode_0_start = time.time()
-    
     cgm_0 = _prepare_cgm_input(cgm[0])
     z = wm.encode(None, cgm_0)
-    
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_encode_0_end = time.time()
-    print(f"[TIMING] Encode initial cgm_0: {t_encode_0_end - t_encode_0_start:.4f}s")
-    
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_dynamics_start = time.time()
     
     dynamics_loss = 0.0
     for t in range(horizon):
@@ -188,30 +148,11 @@ def compute_wm_loss(
         dynamics_loss += torch.nn.functional.mse_loss(z_next_pred, next_z[t]) * (gamma ** t)
         z = z_next_pred
     
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_dynamics_end = time.time()
-    print(f"[TIMING] Dynamics loss computation (horizon={horizon}): {t_dynamics_end - t_dynamics_start:.4f}s")
-    
-    # prediction: need to reconstruct zs for prediction computation
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_reconstruct_zs_start = time.time()
-    
     zs = torch.empty(horizon + 1, batch_size*cgm_features, next_z.shape[-2], next_z.shape[-1], device=cgm.device)
     z_encoded_0 = wm.encode(None, cgm_0)
     zs[0] = z_encoded_0
     for t in range(horizon):
         zs[t + 1] = wm.next(zs[t], act[t])
-    
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_reconstruct_zs_end = time.time()
-    print(f"[TIMING] Reconstruct zs (horizon={horizon}): {t_reconstruct_zs_end - t_reconstruct_zs_start:.4f}s")
-    
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_predict_start = time.time()
     
     pred_hat = []
     for t in range(horizon):
@@ -221,24 +162,10 @@ def compute_wm_loss(
 
     predict_loss = ((pred_hat - pred[1:]) ** 2 * discount).mean()
     # print(f"[DEBUG]: discount = {discount}, discount_mean = {discount.mean()}")
-    
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_predict_end = time.time()
-    print(f"[TIMING] Prediction computation (horizon={horizon}): {t_predict_end - t_predict_start:.4f}s")
-    
+        
     total_loss = dynamics_loss + predict_loss
     total_loss /= horizon
-    
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    t_end = time.time()
-    print(f"[TIMING] Total compute_wm_loss time: {t_end - t_start:.4f}s")
-    print(f"[TIMING] Breakdown - Encode: {t_encode_end - t_encode_start:.4f}s, "
-          f"Dynamics: {t_dynamics_end - t_dynamics_start:.4f}s, "
-          f"Reconstruct zs: {t_reconstruct_zs_end - t_reconstruct_zs_start:.4f}s, "
-          f"Predict: {t_predict_end - t_predict_start:.4f}s")
-    
+
     return total_loss, dynamics_loss / horizon, predict_loss.item() / horizon
 
 
@@ -341,6 +268,7 @@ def train_world_model(
     training_start_time = time.time()
     last_log_time = training_start_time
     step_times = []  # Store time for each 10-step interval
+    current_lr = lr
 
     for epoch in range(train_epochs):
         epoch_loss = 0.0
