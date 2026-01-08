@@ -351,7 +351,7 @@ def visualize_predictions(
     ax.plot(time_steps_gt, gt_values, 'r-', label='真实值 (CGM + Pred GT)', linewidth=2, alpha=0.8, marker='o', markersize=5)
     
     # Plot predicted future values as blue dots (预测值)
-    ax.plot(time_steps_future, pred_pred_values[:min_len], 'b.', label='预测值 (Pred)', markersize=10, alpha=0.8)
+    ax.plot(time_steps_future, pred_pred_values[:min_len], 'b-', label='预测值 (Pred)', markersize=10, alpha=0.8)
     
     # Add vertical line at t=0 to separate past and future
     ax.axvline(x=0, color='gray', linestyle='--', linewidth=1, alpha=0.5)
