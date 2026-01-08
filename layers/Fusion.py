@@ -34,12 +34,8 @@ class ContextFusion(nn.Module):
         
         # 3. 维度扩展以匹配 z (用于广播)
         # 变成 [batch_size, 1, 1, d_model]
-        if len(z.shape)==4:
-            scale = scale.unsqueeze(1).unsqueeze(1)
-            shift = shift.unsqueeze(1).unsqueeze(1)
-        elif len(z.shape)==3:
-            scale = scale.unsqueeze(1)
-            shift = shift.unsqueeze(1)
+        scale = scale.unsqueeze(1).unsqueeze(1)
+        shift = shift.unsqueeze(1).unsqueeze(1)
         print(f"[DEBUG FUSION] unsqueeze scale = {scale.shape}")
         print(f"[DEBUG FUSION] unsqueeze shift = {shift.shape}")
         
@@ -48,5 +44,6 @@ class ContextFusion(nn.Module):
         # 使用 1 + scale 是为了形成残差结构，若 scale 为 0 则保持原样
         z_fused = z * (1 + scale) + shift
         print(f"[DEBUG FUSION] out_z = {z_fused.shape}")
+        z = z.reshape(bsnm, seq_len, d_model)
         
         return z_fused
