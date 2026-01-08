@@ -107,7 +107,7 @@ def load_ts_args_from_checkpoint(checkpoint: dict, device: str = "cuda"):
             scheduler=ts_args_dict.get("scheduler", "cosine"),
             task_name=ts_args_dict.get("task_name", "finetune"),
             use_norm=ts_args_dict.get("use_norm", 1),
-            label_len=ts_args_dict.get("label_len", 0),  # Default to 0 if not saved
+            label_len=ts_args_dict.get("label_len", 24),  # Default to 0 if not saved
             device=device,
         )
         return ts_args
@@ -656,8 +656,8 @@ if __name__ == "__main__":
 
 """
 python test_wm_3.py \
-    --data encoded_data/dataset_2.pt \
-    --checkpoint checkpoints/finetune/wm_final.pt \
+    --data encoded_data/dataset_3.pt \
+    --checkpoint checkpoints/v3/finetune/wm_final.pt \
     --output-dir logs \
     --num-samples 3 \
     --horizon 1
