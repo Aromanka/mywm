@@ -247,7 +247,7 @@ class WorldModel(nn.Module):
         _, seq_len, d_model = z.shape   # bs * num_features, seq_len, d_model
         z = z.reshape(batch_size, -1, seq_len, d_model)
         pred = self.predict_head(z) # [bs, pred_len, n_vars]
-        print(f"[DEBUG]: predict out pred = {pred.shape}")
+        print(f"[DEBUG]: predict out pred = {pred.shape}, pred.min()={pred.min().item()}, pred.max()={pred.max().item()}, pred.mean()={pred.mean().item()}, pred.std()={pred.std().item()}")
         return pred
 
     def step(self, z, a):
