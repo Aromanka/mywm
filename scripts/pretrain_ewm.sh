@@ -1,4 +1,4 @@
-python pretrain_ewm.py \
+python pretrain_wm.py \
     --data encoded_data/dataset_4.pt \
     --output-dir checkpoints/v4 \
     --train-steps 3000 \

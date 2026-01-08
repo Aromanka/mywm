@@ -1,4 +1,4 @@
-python finetune_ewm.py \
+python finetune_wm.py \
     --data encoded_data/dataset_4.pt \
     --output-dir checkpoints/v4 \
     --train-epochs 2 \
