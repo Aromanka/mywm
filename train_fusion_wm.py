@@ -78,79 +78,14 @@ def create_world_model(
 def compute_wm_loss(
     wm: WorldModel,
     metadata: torch.Tensor,
-    cgm: torch.Tensor,
-    act: torch.Tensor,
-    pred: torch.Tensor,
-    pred_len:int,
-    gamma: float = 0.99,
+    fwm: torch.Tensor,
+    ewm: torch.Tensor,
+    pred: torch.Tensor
 ):
-    """
-    Compute world model loss (dynamics + reward prediction).
-    
-    Args:
-        wm: WorldModel instance
-        metadata: (horizon+1, batch_size, metadata_dim) - metadata
-        cgm: (horizon+1, batch_size, cgm_dim, num_features) - cgm
-        act: (horizon, batch_size, act_dim) - actions
-        pred: (horizon, batch_size, pred_dim) - predicted cgm values
-        gamma: discount factor
-    
-    Returns:
-        total_loss, dynamics_loss, reward_loss
-    """    
-    # todo: 检查累积loss
-    # obs = torch.cat([metadata, cgm], dim=-1)
-    horizon_full, batch_size, _, cgm_features = cgm.shape
-    assert horizon_full >= 2, "Need at least horizon+1 observations"
-    horizon = horizon_full - 1  # Actual horizon for transitions
-    
-    discount = (
-        (gamma ** torch.arange(horizon, device=cgm.device))
-        .view((horizon, 1, 1))
-    )
-    
-    def _prepare_cgm_input(x: torch.Tensor) -> torch.Tensor:
-        if len(x.shape) == 2:
-            a, b = x.shape
-            x = x.reshape(a, b, 1)
-        return x  # (a*b, c, 1)
-    
-    with torch.no_grad():
-        next_z = []
-        for metadata_i, cgm_i in zip(metadata[1:], cgm[1:]):
-            cgm_i = _prepare_cgm_input(cgm_i)
-            next_z.append(wm.encode(None, cgm_i))
-        next_z = torch.stack(next_z, dim=0)
-    
-    cgm_0 = _prepare_cgm_input(cgm[0])
-    z = wm.encode(None, cgm_0)
-    
-    dynamics_loss = 0.0
-    for t in range(horizon):
-        # print(f"[DEBUG]: z.shape = {z.shape}, next_z[t].shape = {next_z[t].shape}")
-        z_next_pred = wm.next(z, act[t])
-        dynamics_loss += torch.nn.functional.mse_loss(z_next_pred, next_z[t]) * (gamma ** t)
-        z = z_next_pred
-    
-    zs = torch.empty(horizon + 1, batch_size*cgm_features, next_z.shape[-2], next_z.shape[-1], device=cgm.device)
-    z_encoded_0 = wm.encode(None, cgm_0)
-    zs[0] = z_encoded_0
-    for t in range(horizon):
-        zs[t + 1] = wm.next(zs[t], act[t])
-    
-    pred_hat = []
-    for t in range(horizon):
-        pred_t = wm.predict(zs[t], act[t], batch_size)[:, -pred_len: , 0].squeeze(-1)
-        pred_hat.append(pred_t)
-    pred_hat = torch.stack(pred_hat, dim=0)
-
-    predict_loss = ((pred_hat - pred[1:]) ** 2 * discount).mean()
-    # print(f"[DEBUG]: discount = {discount}, discount_mean = {discount.mean()}")
-        
-    total_loss = dynamics_loss + predict_loss
-    total_loss /= horizon
-
-    return total_loss, dynamics_loss / horizon, predict_loss.item() / horizon
+    pred_hat = wm.forward(metadata, fwm, ewm)
+    loss_function = nn.MSELoss()
+    predict_loss = loss_function(pred_hat, pred)
+    return predict_loss
 
 
 def train_world_model(
@@ -172,8 +107,6 @@ def train_world_model(
     # Setup
     pretrain_checkpoint_dir = os.path.join(output_dir, "pretrain")
     finetune_checkpoint_dir = os.path.join(output_dir, "finetune")
-    # os.makedirs(pretrain_checkpoint_dir, exist_ok=True)
-    os.makedirs(finetune_checkpoint_dir, exist_ok=True)
     device = torch.device(device if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
     
@@ -261,27 +194,18 @@ def train_world_model(
         num_batches_in_epoch = 0
         
         for batch_idx, batch in enumerate(train_loader):
-            # Dataset returns shapes:
-            # metadata: (1, batch, window, metadata_dim)
-            # cgm: (1, batch, window, cgm_len, 1)
-            # action: (1, batch, window, act_dim)
-            # pred: (1, batch, window, pred_len, 1)
-            metadata_batch, cgm_batch, act_batch, pred_batch = batch
-        
-            if cgm_batch.mean() > 2.2:
-                print(f"Abnormal CGM Mean: {cgm_batch.mean()}, skip this batch")
-                continue
+            metadata_batch, fwm_batch, ewm_batch, pred_batch = batch
 
             metadata_batch = metadata_batch.squeeze(0)  # (batch, window, metadata_dim)
-            cgm_batch = cgm_batch.squeeze(0)  # (batch, window, cgm_len, 1)
-            act_batch = act_batch.squeeze(0)  # (batch, window, act_dim)
+            fwm_batch = fwm_batch.squeeze(0)  # (batch, window, fwm_len, 1)
+            ewm_batch = ewm_batch.squeeze(0)  # (batch, window, ewm_len, 1)
             pred_batch = pred_batch.squeeze(0)  # (batch, window, pred_len, 1)
             
             # Permute to (window, batch, dim)
-            metadata_batch = metadata_batch.permute(1, 0, 2).to(device)  # (window, batch, metadata_dim)
-            cgm_batch = cgm_batch.permute(1, 0, 2, 3).to(device)  # (window, batch, cgm_dim, num_features)
-            act_batch = act_batch.permute(1, 0, 2).to(device)  # (window, batch, act_dim)
-            pred_batch = pred_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, pred_len)
+            # metadata_batch = metadata_batch.permute(1, 0, 2).to(device)  # (window, batch, metadata_dim)
+            # cgm_batch = cgm_batch.permute(1, 0, 2, 3).to(device)  # (window, batch, cgm_dim, num_features)
+            # act_batch = act_batch.permute(1, 0, 2).to(device)  # (window, batch, act_dim)
+            # pred_batch = pred_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, pred_len)
             
             # Forward pass
             optimizer.zero_grad()

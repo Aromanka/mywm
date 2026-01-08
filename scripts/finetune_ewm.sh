@@ -1,0 +1,35 @@
+python finetune_ewm.py \
+    --data encoded_data/dataset_4.pt \
+    --output-dir checkpoints/v4 \
+    --train-epochs 2 \
+    --batch-size 256 \
+    --horizon 16 \
+    --lr 2e-5 \
+    --device cuda \
+    --task_name finetune \
+    --downstream_task forecast \
+    --is_training 1 \
+    --input_len 288 \
+    --label_len 24 \
+    --pred_len 60 \
+    --e_layers 2 \
+    --enc_in 3 \
+    --dec_in 3 \
+    --c_out 3 \
+    --n_heads 8 \
+    --d_model 8 \
+    --d_ff 32 \
+    --patch_len 2 \
+    --stride 2 \
+    --dropout 0.4 \
+    --head_dropout 0.1 \
+    --gpu 0 \
+    --scheduler cosine \
+    --patience 3 \
+    --pct_start 0.3 \
+    --use_norm 0 \
+    --scheduler-gamma 0.9 \
+    --scheduler-step-size 200 \
+    --time_steps 1000
+    # --lr_decay 0.6 \
+    # --lradj decay \
