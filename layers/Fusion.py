@@ -17,11 +17,16 @@ class ContextFusion(nn.Module):
         
         # 1. 计算调制参数
         # stats: [batch_size, d_model * 2]
+        print(f"[DEBUG FUSION] input z = {z.shape}")
+        print(f"[DEBUG FUSION] input a = {a.shape}")
         stats = self.act_mlp(a)
+        print(f"[DEBUG FUSION] compute stats = {stats.shape}")
         
         # 2. 拆分为 scale 和 shift
         # split 后 shape 均为: [batch_size, d_model]
         scale, shift = torch.chunk(stats, 2, dim=-1)
+        print(f"[DEBUG FUSION] chunk scale = {scale.shape}")
+        print(f"[DEBUG FUSION] chunk shift = {shift.shape}")
         
         # 3. 维度扩展以匹配 z (用于广播)
         # 变成 [batch_size, 1, 1, d_model]
@@ -31,10 +36,13 @@ class ContextFusion(nn.Module):
         # elif len(z.shape)==3:
         scale = scale.unsqueeze(1)
         shift = shift.unsqueeze(1)
+        print(f"[DEBUG FUSION] unsqueeze scale = {scale.shape}")
+        print(f"[DEBUG FUSION] unsqueeze shift = {shift.shape}")
         
         # 4. 执行调制融合 (Feature-wise Linear Modulation)
         # 逻辑：历史特征 z 被事件 a 缩放(加权)并偏移
         # 使用 1 + scale 是为了形成残差结构，若 scale 为 0 则保持原样
         z_fused = z * (1 + scale) + shift
+        print(f"[DEBUG FUSION] out_z = {z_fused.shape}")
         
         return z_fused
