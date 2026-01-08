@@ -59,6 +59,7 @@ def create_ts_args(
     scheduler: str = "cosine",
     task_name: str = "finetune",
     use_norm: int = 1,
+    label_len: int = 24,
     device: str = "cuda",
 ):
     """Create ts_args namespace for WorldModel initialization."""
@@ -79,6 +80,7 @@ def create_ts_args(
     args.task_name = task_name
     args.use_norm = use_norm
     args.device = device
+    args.label_len = label_len
     return args
 
 
@@ -103,6 +105,7 @@ def load_ts_args_from_checkpoint(checkpoint: dict, device: str = "cuda"):
             scheduler=ts_args_dict.get("scheduler", "cosine"),
             task_name=ts_args_dict.get("task_name", "finetune"),
             use_norm=ts_args_dict.get("use_norm", 1),
+            label_len=ts_args_dict.get("label_len", 24),
             device=device,
         )
         return ts_args
