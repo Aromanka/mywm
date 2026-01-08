@@ -445,10 +445,6 @@ class Dataset_WM(Dataset):
                 self.pred_data = None
             self.data_length = N * T
             
-            if self.pred_data is not None:
-                print(f"[WM Dataset] Pretrain prepared - obs: {self.obs_data.shape}, pred: {self.pred_data.shape}")
-            else:
-                print(f"[WM Dataset] Pretrain prepared - obs: {self.obs_data.shape}, pred: None (ignored)")
             num_batches = (self.data_length + self.batch_size - 1) // self.batch_size
             print(f"[WM Dataset] Number of batches: {num_batches}")
         else:
@@ -459,10 +455,6 @@ class Dataset_WM(Dataset):
             self.segments_per_episode = self.T - self.window + 1
             self.data_length = self.N * self.segments_per_episode
             
-            if self.pred is not None:
-                print(f"[WM Dataset] Finetune prepared - obs: {self.obs.shape}, pred: {self.pred.shape}")
-            else:
-                print(f"[WM Dataset] Finetune prepared - obs: {self.obs.shape}, pred: None (ignored)")
             print(f"[WM Dataset] segments_per_episode={self.segments_per_episode}, total samples={self.data_length}")
             num_batches = (self.data_length + self.batch_size - 1) // self.batch_size
             print(f"[WM Dataset] Number of batches: {num_batches}")
@@ -499,7 +491,7 @@ class Dataset_WM(Dataset):
                 pred_batch = self.pred_data[start_idx:end_idx]  # (batch, pred_len, 1)
                 return obs_batch, pred_batch
             else:
-                return obs_batch
+                return obs_batch, None
         
         # Finetune mode
         start_idx = index * self.batch_size
@@ -530,4 +522,4 @@ class Dataset_WM(Dataset):
             pred_batch = torch.stack(pred_list, dim=0)
             return metadata_batch, obs_batch, action_batch, pred_batch
         else:
-            return metadata_batch, obs_batch, action_batch
+            return metadata_batch, obs_batch, action_batch, None
