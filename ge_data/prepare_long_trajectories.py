@@ -129,7 +129,7 @@ def chunk_long_trajectory_to_episodes(
     if device is None:
         device = obs_long.device
 
-    obs = torch.empty((num_chunks, T, obs_dim), dtype=torch.float32, device=device)
+    obs = torch.zeros((num_chunks, T, obs_dim), dtype=torch.float32, device=device)
     action = torch.full(
         (num_chunks, T, act_dim), float("nan"), dtype=torch.float32, device=device
     )

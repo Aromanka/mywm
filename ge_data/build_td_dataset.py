@@ -445,10 +445,10 @@ def build_long_trajectory_from_record(
                 if _is_finite(cgm_val):
                     pred_long[i, j, 0] = cgm_val
                 else:
-                    pred_long[i, j, 0] = CGM_PAD_VALUE
+                    pred_long[i, j, 0] = PRED_PAD_VALUE
             else:
                 # Out of bounds: use padding value
-                pred_long[i, j, 0] = CGM_PAD_VALUE
+                pred_long[i, j, 0] = PRED_PAD_VALUE
 
     # Final cleanup: Replace any remaining NaN/Inf values with appropriate padding
     # Metadata: replace NaN/Inf with padding value
@@ -558,8 +558,8 @@ def chunk_long_trajectory_with_metadata_cgm(
     if device is None:
         device = metadata_long.device
 
-    metadata = torch.empty((num_chunks, T, metadata_dim), dtype=torch.float32, device=device)
-    obs = torch.empty((num_chunks, T, cgm_dim, 2), dtype=torch.float32, device=device)
+    metadata = torch.zeros((num_chunks, T, metadata_dim), dtype=torch.float32, device=device)
+    obs = torch.zeros((num_chunks, T, cgm_dim, 2), dtype=torch.float32, device=device)
     action = torch.full((num_chunks, T, act_dim), float(0), dtype=torch.float32, device=device)
     pred = torch.full((num_chunks, T, pred_total_dim, 1), float(0), dtype=torch.float32, device=device)
 
