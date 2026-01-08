@@ -104,7 +104,7 @@ def compute_wm_loss(
     Args:
         wm: WorldModel instance
         metadata: (horizon+1, batch_size, metadata_dim) - metadata
-        cgm: (horizon+1, batch_size, cgm_dim) - cgm
+        cgm: (horizon+1, batch_size, cgm_dim, num_features) - cgm
         act: (horizon, batch_size, act_dim) - actions
         pred: (horizon, batch_size, pred_dim) - predicted cgm values
         gamma: discount factor
@@ -114,7 +114,7 @@ def compute_wm_loss(
     """
     # todo: 检查累积loss
     # obs = torch.cat([metadata, cgm], dim=-1)
-    horizon_full, batch_size, _ = cgm.shape
+    horizon_full, batch_size, _, cgm_features = cgm.shape
     assert horizon_full >= 2, "Need at least horizon+1 observations"
     horizon = horizon_full - 1  # Actual horizon for transitions
     
@@ -131,6 +131,9 @@ def compute_wm_loss(
         elif len(x.shape) == 3:
             a, b, c = x.shape
             x = x.reshape(a*b, c, 1)
+        elif len(x.shape) == 4:
+            a, b, c, d = x.shape
+            x = x.reshape(a*b, c, d)
         return x  # (a*b, c, 1)
     
     # Compute targets: encode next observations（保持原逻辑，只编码起点和后续整体）
@@ -296,7 +299,7 @@ def train_world_model(
             
             # Permute to (window, batch, dim)
             metadata_batch = metadata_batch.permute(1, 0, 2).to(device)  # (window, batch, metadata_dim)
-            cgm_batch = cgm_batch.permute(1, 0, 2).to(device)  # (window, batch, cgm_dim)
+            cgm_batch = cgm_batch.permute(1, 0, 2, 3).to(device)  # (window, batch, cgm_dim, num_features)
             act_batch = act_batch.permute(1, 0, 2).to(device)  # (window, batch, act_dim)
             pred_batch = pred_batch.squeeze(-1).permute(1, 0, 2).to(device)  # (window, batch, pred_len)
             
