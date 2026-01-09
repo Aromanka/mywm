@@ -96,7 +96,8 @@ def train_world_model(
     scheduler_step_size: int = 100,
     input_len: int=288,
     pred_len: int=60,
-    label_len: int=24
+    label_len: int=24,
+    log_interval: int=30
 ):
     """Train world model on preprocessed dataset."""
     
@@ -177,8 +178,7 @@ def train_world_model(
 
     for epoch in range(train_epochs):
         epoch_loss = 0.0
-        epoch_dyn_loss = 0.0
-        epoch_pred_loss = 0.0
+        epoch_step = 0
         num_batches_in_epoch = 0
         
         for batch_idx, batch in enumerate(train_loader):
@@ -192,19 +192,6 @@ def train_world_model(
 
             criterion = nn.MSELoss()
             pred_fwm, pred_ewm, pred_hat = fusion_model.forward(obs_batch, action_fd_batch, action_ex_batch, metadata_batch)
-
-            # INSERT_YOUR_CODE
-            # 将obs_batch和pred_batch保存到一个指定log.txt文件
-            # log_file = "logs/debug.log"
-            # with open(log_file, "w") as f:
-            #     f.write("obs_batch:\n")
-            #     # 如果obs_batch是cuda tensor，需要转为cpu和numpy，再转str
-            #     f.write(str(obs_batch.detach().cpu().numpy()))
-            #     f.write("\n")
-            #     f.write("pred_batch:\n")
-            #     f.write(str(pred_batch.detach().cpu().numpy()))
-            #     f.write("\n\n")
-            # input("#:")
             
             with torch.no_grad():
                 loss_fwm = nn.functional.mse_loss(pred_fwm, pred_batch)
@@ -214,16 +201,18 @@ def train_world_model(
             # grad_norm_val = clip_grad_norm_(fusion_model.parameters(), grad_norm)
             optimizer.step()
             
-            if step % 10 == 0:
+            if step % log_interval == 0:
                 print(f"Epoch {epoch+1}/{train_epochs}"
                 f"| Step {step:5d}/{total_steps}"
                 f"| Loss: {loss.item():.4f}"
+                f"| Avg Epoch Loss: {epoch_loss / epoch_step:.4f}"
                 f"| FWM Loss: {loss_fwm.item():.4f}"
                 f"| EWM Loss: {loss_ewm.item():.4f}"
                 )
             # grad_norm_val = clip_grad_norm_(fusion_model.parameters(), grad_norm)
             optimizer.step()
             step += 1
+            epoch_step += 1
             if scheduler is not None:
                 scheduler.step()
             epoch_loss += loss.item()
