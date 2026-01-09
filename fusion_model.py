@@ -101,11 +101,12 @@ class FusionModel(nn.Module):
         return sum(p.numel() for p in self.parameters() if p.requires_grad)
 
     def forward(self, obs, act_fd, act_ex, metadata):
-        # batch_size = obs.shape[0]
+        batch_size = obs.shape[0]
         with torch.no_grad():
             fwm_obs = infer_wm(self.fwm, obs, act_fd)
             ewm_obs = infer_wm(self.ewm, obs, act_ex)
-        print(f"obs = {obs.shape}")
+        # print(f"obs = {obs.shape}")
+        obs = obs.view(batch_size, -1)
         combined = torch.cat([obs, fwm_obs, ewm_obs, metadata], dim=1)
         batch_size = obs.shape[0]
         z = combined.view(batch_size, -1)
