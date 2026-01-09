@@ -195,16 +195,16 @@ def train_world_model(
 
             # INSERT_YOUR_CODE
             # 将obs_batch和pred_batch保存到一个指定log.txt文件
-            log_file = "logs/debug.log"
-            with open(log_file, "w") as f:
-                f.write("obs_batch:\n")
-                # 如果obs_batch是cuda tensor，需要转为cpu和numpy，再转str
-                f.write(str(obs_batch.detach().cpu().numpy()))
-                f.write("\n")
-                f.write("pred_batch:\n")
-                f.write(str(pred_batch.detach().cpu().numpy()))
-                f.write("\n\n")
-            input("#:")
+            # log_file = "logs/debug.log"
+            # with open(log_file, "w") as f:
+            #     f.write("obs_batch:\n")
+            #     # 如果obs_batch是cuda tensor，需要转为cpu和numpy，再转str
+            #     f.write(str(obs_batch.detach().cpu().numpy()))
+            #     f.write("\n")
+            #     f.write("pred_batch:\n")
+            #     f.write(str(pred_batch.detach().cpu().numpy()))
+            #     f.write("\n\n")
+            # input("#:")
             
             with torch.no_grad():
                 loss_fwm = nn.functional.mse_loss(pred_fwm, pred_batch)
