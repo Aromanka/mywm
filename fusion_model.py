@@ -72,14 +72,12 @@ class FusionModel(nn.Module):
         input_dim = obs_dim * 2 + pred_dim * 2 + metadata_dim
         print(f"[DEBUG-------------] input_dim={input_dim}")
 
-        # 替换为 Transformer
-        # d_model=256 和 num_layers=4 提供了比原 MLP 强得多的表达能力
         self._predict = self._predict = DeepResNet(
             in_dim=input_dim,
             out_dim=pred_dim,
-            hidden_dim=512,   # 宽度：更宽可以捕捉更多特征细节
-            num_blocks=6,     # 深度：更深可以拟合更复杂的非线性关系
-            dropout=0.1
+            hidden_dim=1024,
+            num_blocks=12,
+            dropout=0.2
         )
         self.apply(weight_init)
 
