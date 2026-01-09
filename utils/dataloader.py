@@ -569,6 +569,7 @@ class Dataset_WM_ALL(Dataset):
             time_feature = obs[:, :, 1:2]  # (N, cgm_len, 1) - extract time feature
             print(f"cgm_scaled shape: {cgm_scaled.shape}, time_feature shape: {time_feature.shape}")
             obs = torch.cat([torch.from_numpy(cgm_scaled), time_feature], dim=2)  # (N, cgm_len, 2)
+            print(f"[DEBUG dataloader] cat obs = {obs.shape}")
 
             # Scale pred only if pred is not None
             if pred is not None:
