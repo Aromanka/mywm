@@ -192,10 +192,19 @@ def train_world_model(
 
             criterion = nn.MSELoss()
             pred_fwm, pred_ewm, pred_hat = fusion_model.forward(obs_batch, action_fd_batch, action_ex_batch, metadata_batch)
-            # print(f"pred_fwm.shape={pred_fwm.shape}")
-            # print(f"pred_ewm.shape={pred_ewm.shape}")
-            # print(f"pred_hat.shape={pred_hat.shape}")
-            # print(f"pred_batch.shape={pred_batch.shape}")
+
+            # INSERT_YOUR_CODE
+            # 将obs_batch和pred_batch保存到一个指定log.txt文件
+            log_file = "logs/debug.log"
+            with open(log_file, "a") as f:
+                f.write("obs_batch:\n")
+                # 如果obs_batch是cuda tensor，需要转为cpu和numpy，再转str
+                f.write(str(obs_batch.detach().cpu().numpy()))
+                f.write("\n")
+                f.write("pred_batch:\n")
+                f.write(str(pred_batch.detach().cpu().numpy()))
+                f.write("\n\n")
+            
             with torch.no_grad():
                 loss_fwm = nn.functional.mse_loss(pred_fwm, pred_batch)
                 loss_ewm = nn.functional.mse_loss(pred_ewm, pred_batch)
