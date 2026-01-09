@@ -201,6 +201,7 @@ def train_world_model(
             # grad_norm_val = clip_grad_norm_(fusion_model.parameters(), grad_norm)
             optimizer.step()
             
+            epoch_loss += loss.item()
             if step % log_interval == 0:
                 print(f"Epoch {epoch+1}/{train_epochs}"
                 f"| Step {step:5d}/{total_steps}"
@@ -215,17 +216,16 @@ def train_world_model(
             epoch_step += 1
             if scheduler is not None:
                 scheduler.step()
-            epoch_loss += loss.item()
             num_batches_in_epoch += 1
         
         # Epoch summary
         current_lr = optimizer.param_groups[0]['lr']
         avg_epoch_loss = epoch_loss / num_batches_in_epoch
-        print(
-            f"Epoch {epoch+1}/{train_epochs} completed | "
-            f"Avg Loss: {avg_epoch_loss:.4f} |"
-            f"LR: {current_lr:.2e} |"
-        )
+        # print(
+        #     f"Epoch {epoch+1}/{train_epochs} completed | "
+        #     f"Avg Loss: {avg_epoch_loss:.4f} |"
+        #     f"LR: {current_lr:.2e} |"
+        # )
         
         # Save checkpoint
         if (epoch + 1) % save_interval == 0:
