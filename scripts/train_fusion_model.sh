@@ -3,7 +3,7 @@ python train_fusion_model.py \
     --output-dir checkpoints/fusion_model \
     --train-epochs 200 \
     --batch-size 256 \
-    --lr 2e-3 \
+    --lr 2e-4 \
     --device cuda \
     --fwm-dir checkpoints/v3/finetune/wm_final.pt \
     --ewm-dir checkpoints/v4/finetune/wm_final.pt \

@@ -200,6 +200,7 @@ def train_world_model(
             loss.backward()
             # grad_norm_val = clip_grad_norm_(fusion_model.parameters(), grad_norm)
             optimizer.step()
+            current_lr = optimizer.param_groups[0]['lr']
             
             epoch_loss += loss.item()
             if step % log_interval == 0:
@@ -209,9 +210,10 @@ def train_world_model(
                 f"| Avg Epoch Loss: {epoch_loss / epoch_step:.4f}"
                 f"| FWM Loss: {loss_fwm.item():.4f}"
                 f"| EWM Loss: {loss_ewm.item():.4f}"
+                f"| LR: {current_lr:.4f}"
                 )
             # grad_norm_val = clip_grad_norm_(fusion_model.parameters(), grad_norm)
-            optimizer.step()
+            # optimizer.step()
             step += 1
             epoch_step += 1
             if scheduler is not None:
