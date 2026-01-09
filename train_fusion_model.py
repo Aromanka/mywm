@@ -178,7 +178,7 @@ def train_world_model(
 
     for epoch in range(train_epochs):
         epoch_loss = 0.0
-        epoch_step = 0
+        epoch_step = 1
         num_batches_in_epoch = 0
         
         for batch_idx, batch in enumerate(train_loader):
