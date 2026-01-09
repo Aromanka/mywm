@@ -264,12 +264,12 @@ def main():
     
     # Use train_epochs from args (supports both --train-epochs and --train_epochs)
     train_epochs = getattr(args, 'train_epochs', 10)
-
-    parser.add_argument('--fwm', type=str, required=True, help='mask ratio')
     
     train_world_model(
         dataset_path=args.data,
         output_dir=args.output_dir,
+        fwm_path=args.fwm_dir,
+        ewm_path=args.ewm_dir,
         train_epochs=train_epochs,
         batch_size=args.batch_size,
         lr=args.lr,
