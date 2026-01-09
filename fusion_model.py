@@ -69,7 +69,7 @@ class FusionModel(nn.Module):
         # num_features = 2
     ):
         super().__init__()
-        input_dim = obs_dim + pred_dim * 2 + metadata_dim
+        input_dim = obs_dim * 2 + pred_dim * 2 + metadata_dim
 
         # 替换为 Transformer
         # d_model=256 和 num_layers=4 提供了比原 MLP 强得多的表达能力
