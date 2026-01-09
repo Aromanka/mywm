@@ -866,12 +866,7 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                     pred_dim=PRED_DIM,  # Use the (possibly overridden) PRED_DIM value
                     label_len=LABEL_LEN,  # Use the (possibly overridden) LABEL_LEN value
                 )
-                print(f"metadata_long.shape = {metadata_long.shape}")
-                print(f"obs_long.shape = {obs_long.shape}")
-                print(f"action_ex_long.shape = {action_ex_long.shape}")
-                print(f"action_fd_long.shape = {action_fd_long.shape}")
-                print(f"pred_long.shape = {pred_long.shape}")
-                input(f"#go on:")
+                # input(f"#go on:")
 
                 all_metadata.append(metadata_long)
                 all_obs.append(obs_long)
@@ -893,6 +888,11 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     all_action_ex = torch.stack(all_action_ex)
     all_action_fd = torch.stack(all_action_fd)
     all_pred = torch.stack(all_pred)
+    print(f"metadata_long.shape = {all_metadata.shape}")
+    print(f"obs_long.shape = {all_obs.shape}")
+    print(f"action_ex_long.shape = {all_action_ex.shape}")
+    print(f"action_fd_long.shape = {all_action_fd.shape}")
+    print(f"pred_long.shape = {all_pred.shape}")
     dataset = {
         'metadata': all_metadata,
         'obs': all_obs,
