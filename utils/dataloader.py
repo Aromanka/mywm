@@ -535,7 +535,9 @@ class Dataset_WM_ALL(Dataset):
         pred_len=None,
         scale=True,
         horizon=1,
+        device='cuda'
     ):
+        self.device
         self.data_path = data_path
         self.batch_size = batch_size
         self.scale = scale
@@ -578,11 +580,11 @@ class Dataset_WM_ALL(Dataset):
                 pred_scaled = self.scaler.transform(pred_np).reshape(N, pred_len, 1)
                 pred = torch.from_numpy(pred_scaled)
 
-        self.metadata = metadata  # (N, T, metadata_dim)
-        self.obs = obs  # (N, T, cgm_len, 2) - first feature: CGM, second feature: normalized time
-        self.action_ex = action_ex  # (N, T, act_dim) - exercise actions
-        self.action_fd = action_fd  # (N, T, act_dim) - food actions
-        self.pred = pred  # (N, T, pred_len, 1) or None if pred_len is None
+        self.metadata = metadata.to(self.device)  # (N, T, metadata_dim)
+        self.obs = obs.to(self.device)  # (N, T, cgm_len, 2) - first feature: CGM, second feature: normalized time
+        self.action_ex = action_ex.to(self.device)  # (N, T, act_dim) - exercise actions
+        self.action_fd = action_fd.to(self.device)  # (N, T, act_dim) - food actions
+        self.pred = pred.to(self.device)  # (N, T, pred_len, 1) or None if pred_len is None
         self.N = N
 
     def __len__(self):

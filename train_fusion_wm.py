@@ -113,6 +113,7 @@ def train_world_model(
         cgm_len=input_len,
         pred_len=pred_len_for_dataset,  # Pass pred_len to extract only future predictions (pred_dim), excluding label_len overlap
         scale=True,
+        device='cuda'
     )
     # Infer dimensions from dataset
     metadata_dim = train_dataset.metadata.shape[-1]
