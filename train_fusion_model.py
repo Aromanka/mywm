@@ -210,7 +210,7 @@ def train_world_model(
                 f"| Avg Epoch Loss: {epoch_loss / epoch_step:.4f}"
                 f"| FWM Loss: {loss_fwm.item():.4f}"
                 f"| EWM Loss: {loss_ewm.item():.4f}"
-                f"| LR: {current_lr:.4f}"
+                f"| LR: {current_lr:.2e}"
                 )
             # grad_norm_val = clip_grad_norm_(fusion_model.parameters(), grad_norm)
             # optimizer.step()
