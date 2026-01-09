@@ -206,10 +206,12 @@ def train_world_model(
             num_batches_in_epoch += 1
         
         # Epoch summary
+        current_lr = optimizer.param_groups[0]['lr']
         avg_epoch_loss = epoch_loss / num_batches_in_epoch
         print(
             f"Epoch {epoch+1}/{train_epochs} completed | "
-            f"Avg Loss: {avg_epoch_loss:.4f}"
+            f"Avg Loss: {avg_epoch_loss:.4f} |"
+            f"LR: {current_lr:.2e} |"
         )
         
         # Save checkpoint

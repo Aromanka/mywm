@@ -1,11 +1,11 @@
 python train_fusion_model.py \
     --data encoded_data/dataset_all.pt \
     --output-dir checkpoints/fusion_model \
-    --train-epochs 10 \
+    --train-epochs 100 \
     --batch-size 256 \
     --lr 2e-5 \
     --device cuda \
     --fwm-dir checkpoints/v3/finetune/wm_final.pt \
     --ewm-dir checkpoints/v4/finetune/wm_final.pt \
     --scheduler-gamma 0.991 \
-    --scheduler-step-size 10
+    --scheduler-step-size 100
