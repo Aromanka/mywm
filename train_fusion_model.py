@@ -120,7 +120,7 @@ def train_world_model(
     )
     # Infer dimensions from dataset
     metadata_dim = train_dataset.metadata.shape[-1]
-    obs_dim = train_dataset.obs.shape[2]
+    obs_dim = train_dataset.obs.shape[1]
     action_fd_dim = train_dataset.action_fd.shape[-1]
     action_ex_dim = train_dataset.action_ex.shape[-1]
     pred_dim = train_dataset.pred.shape[-2]
