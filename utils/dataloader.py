@@ -588,14 +588,11 @@ class Dataset_WM_ALL(Dataset):
     def __len__(self):
         return (self.data_length + self.batch_size - 1) // self.batch_size
 
-    def __getitem__(self, index):
-        start_idx = index * self.batch_size
-        end_idx = min(start_idx + self.batch_size, self.data_length)
-        
+    def __getitem__(self, index):        
         return (
-            self.metadata[start_idx:end_idx],
-            self.obs[start_idx:end_idx],
-            self.action_ex[start_idx:end_idx],
-            self.action_fd[start_idx:end_idx],
-            self.pred[start_idx:end_idx]
+            self.metadata[index],
+            self.obs[index],
+            self.action_ex[index],
+            self.action_fd[index],
+            self.pred[index]
         )
