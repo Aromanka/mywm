@@ -1,4 +1,4 @@
-python ge_data/build_all_dataset.py \
+python ge_data/build_all_dataset_tmp.py \
     --input-jsonl /home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/encoders/action_encoder/data/jsonl_data/xlifedata_所有餐食_v19_fixed.jsonl \
     --output-pt encoded_data/dataset_all.pt \
     --chunk-transitions 256 \
