@@ -66,11 +66,11 @@ class FusionModel(nn.Module):
         ewm_path,
         units,
         predict_units,
-        num_features = 2
+        # num_features = 2
     ):
         super().__init__()
         self._predict = mlp(
-            (pred_dim * 2 + metadata_dim)*num_features,
+            (pred_dim * 2 + metadata_dim),
             units,
             pred_dim,
             last_layer=predict_units["last_layer"],
