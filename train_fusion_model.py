@@ -204,6 +204,7 @@ def train_world_model(
                 f.write("pred_batch:\n")
                 f.write(str(pred_batch.detach().cpu().numpy()))
                 f.write("\n\n")
+            input("#:")
             
             with torch.no_grad():
                 loss_fwm = nn.functional.mse_loss(pred_fwm, pred_batch)
