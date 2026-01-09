@@ -62,6 +62,8 @@ from tensordict import TensorDict  # type: ignore
 from PIL import Image
 from tqdm import tqdm
 
+from ge_data.build_ex_dataset import LABEL_LEN
+
 _HAS_TENSORDICT = True
 
 # Import food encoder modules
@@ -603,7 +605,7 @@ def build_long_trajectory_from_record(
     pred_long = torch.full((L, pred_dim), PRED_PAD_VALUE, dtype=torch.float32)
     for i in range(L):
         for j in range(pred_dim):
-            idx = i + CGM_DIM + j  # cgm_vals[i+CGM_DIM+j]
+            idx = i + CGM_DIM + j - LABEL_LEN  # cgm_vals[i+CGM_DIM+j]
             if idx < len(cgm_vals):
                 cgm_val = cgm_vals[idx]
                 # Ensure value is finite

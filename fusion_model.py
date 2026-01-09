@@ -5,7 +5,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from .mlp import SimNorm, mlp, DenseTransformer
+from .mlp import SimNorm, mlp, DenseTransformer,    DeepResNet
 from utils.load_wm import load_world_model
 
 
@@ -74,13 +74,11 @@ class FusionModel(nn.Module):
 
         # 替换为 Transformer
         # d_model=256 和 num_layers=4 提供了比原 MLP 强得多的表达能力
-        self._predict = DenseTransformer(
+        self._predict = self._predict = DeepResNet(
             in_dim=input_dim,
             out_dim=pred_dim,
-            d_model=256,      # 内部宽度，可根据显存调整 (128, 256, 512)
-            n_head=8,         # 注意力头数
-            num_layers=4,     # 深度，建议 3-6 层
-            num_tokens=24,     # 将输入拆解为 8 个潜在特征 Token 进行交互
+            hidden_dim=512,   # 宽度：更宽可以捕捉更多特征细节
+            num_blocks=6,     # 深度：更深可以拟合更复杂的非线性关系
             dropout=0.1
         )
         self.apply(weight_init)

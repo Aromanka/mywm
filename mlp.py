@@ -231,3 +231,68 @@ class DenseTransformer(nn.Module):
         pred = self.head(x)
         return pred
 
+class ResBlock(nn.Module):
+    def __init__(self, dim, dropout=0.0):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(dim, dim),
+            nn.LayerNorm(dim),
+            nn.GELU(),  # 平滑激活函数，比 ReLU 更适合拟合曲线
+            nn.Dropout(dropout),
+            nn.Linear(dim, dim),
+            nn.LayerNorm(dim),
+            nn.GELU(),
+            nn.Dropout(dropout)
+        )
+
+    def forward(self, x):
+        # 残差连接：输入直接加到输出上，允许梯度无损传播
+        return x + self.net(x)
+
+class DeepResNet(nn.Module):
+    def __init__(self, in_dim, out_dim, hidden_dim=512, num_blocks=6, dropout=0.1):
+        """
+        Args:
+            in_dim: 输入维度
+            out_dim: 输出维度
+            hidden_dim: 隐藏层宽度 (建议 512 或 1024)
+            num_blocks: 残差块数量 (深度 = 2 + 2 * num_blocks 层)
+            dropout: 防止过拟合
+        """
+        super().__init__()
+        
+        # 1. Input Projection: 升维到隐藏层
+        self.input_proj = nn.Sequential(
+            nn.Linear(in_dim, hidden_dim),
+            nn.GELU()
+        )
+        
+        # 2. Residual Blocks: 深层特征提取
+        blocks = [ResBlock(hidden_dim, dropout) for _ in range(num_blocks)]
+        self.backbone = nn.Sequential(*blocks)
+        
+        # 3. Output Head: 映射回输出维度
+        self.head = nn.Linear(hidden_dim, out_dim)
+        
+        # === 关键：初始化控制 ===
+        self._init_weights()
+
+    def _init_weights(self):
+        # 默认使用 Xavier / Kaiming 初始化主体网络
+        for m in self.modules():
+            if isinstance(m, nn.Linear):
+                nn.init.xavier_uniform_(m.weight)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+        
+        # === 特殊处理：控制输出初始值在 0 附近，但不限制范围 ===
+        # 将最后一层的权重初始化为极小值 (Near-Zero Initialization)
+        # 这保证了初始预测接近 0，但梯度更新后可以变成任意大的值
+        nn.init.uniform_(self.head.weight, -1e-4, 1e-4)
+        nn.init.zeros_(self.head.bias)
+
+    def forward(self, x):
+        x = self.input_proj(x)
+        x = self.backbone(x)
+        pred = self.head(x)
+        return pred
