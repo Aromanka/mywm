@@ -514,7 +514,7 @@ def build_long_trajectory_from_record(
         raise ValueError(f"Not enough CGM points to form sliding windows: {M_original} points, need at least {CGM_DIM}")
 
     obs_long = torch.zeros((M, CGM_DIM, 2), dtype=torch.float32)
-    for i in range(0, M, CGM_DIM):
+    for i in range(M):
         # Window i contains cgm_vals[i:i+CGM_DIM] and cgm_times[i:i+CGM_DIM]
         window_vals = cgm_vals[i:i+CGM_DIM]
         window_times = cgm_times[i:i+CGM_DIM]
