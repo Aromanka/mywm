@@ -7,6 +7,5 @@ python train_fusion_model.py \
     --device cuda \
     --fwm-dir checkpoints/v3/finetune/wm_final.pt \
     --ewm-dir checkpoints/v4/finetune/wm_final.pt \
-    --gpu 0 \
     --scheduler-gamma 0.991 \
     --scheduler-step-size 10
