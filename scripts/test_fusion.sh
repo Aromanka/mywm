@@ -1,4 +1,4 @@
-python test_wm.py \
+python test_fusion_1.py \
     --model-path checkpoints/fusion_model/fuswm_final.pt \
     --data encoded_data/dataset_all.pt \
     --input-len 288 \
