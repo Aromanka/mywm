@@ -257,7 +257,7 @@ def main():
     # parser.add_argument("--latent-dim", type=int, default=128, help="Number of steps between learning rate decay")
 
     args = parser.parse_args()
-    args.use_gpu = True if torch.cuda.is_available() and args.use_gpu else False
+    args.use_gpu = torch.cuda.is_available()
 
     if args.use_gpu and args.use_multi_gpu:
         args.devices = args.devices.replace(" ", "")
