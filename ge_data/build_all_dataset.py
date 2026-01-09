@@ -777,35 +777,6 @@ def chunk_long_trajectory_with_metadata_cgm(
     return data
 
 
-def _concat_episode_batches(batches: List[Any]) -> Any:
-    """
-    Concatenate a list of episode batches along dim=0 (episode dimension).
-    Works for:
-    - TensorDict (preferred, requires tensordict)
-    - dict-of-tensors fallback (when tensordict isn't installed)
-    """
-    if not batches:
-        raise ValueError("No episodes produced. Check your input data and chunk settings.")
-
-    keys0 = _keys(batches[0])
-    for b in batches:
-        if _keys(b) != keys0:
-            raise ValueError("All episode batches must have identical keys.")
-
-    out: Dict[str, torch.Tensor] = {}
-    for k in keys0:
-        if k == "_batch_size":
-            continue
-        out[k] = torch.cat([_get(b, k) for b in batches], dim=0)
-
-    N_total = out[keys0[0]].shape[0]
-    T = out[keys0[0]].shape[1]
-    if _HAS_TENSORDICT:
-        return TensorDict(out, batch_size=[N_total, T])  # type: ignore[misc]
-    out["_batch_size"] = torch.tensor([N_total, T], dtype=torch.int64)
-    return out
-
-
 def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     # Declare global variables at the start of the function
     global METADATA_DIM, CGM_DIM, PRED_DIM, LABEL_LEN
@@ -866,6 +837,7 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     else:
         total_lines = args.max_lines
 
+    all_metadata, all_obs, all_action_ex, all_action_fd, all_pred = []
     with open(args.input_jsonl, "r", encoding="utf-8") as f:
         # Create progress bar
         pbar = tqdm(
@@ -896,19 +868,12 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
                 print(f"action_fd_long.shape = {action_fd_long.shape}")
                 print(f"pred_long.shape = {pred_long.shape}")
                 input(f"#go on:")
-                td_eps = chunk_long_trajectory_with_metadata_cgm(
-                    metadata_long=metadata_long,
-                    cgm_long=obs_long,  # Note: parameter name is cgm_long but it's actually obs_long now
-                    action_ex_long=action_ex_long,
-                    action_fd_long=action_fd_long,
-                    pred_long=pred_long,
-                    chunk_transitions=args.chunk_transitions,
-                    stride=args.stride,
-                    device=torch.device("cpu"),
-                )
-                episodes.append(td_eps)
 
-                # Update progress bar description
+                all_metadata.append(metadata_long)
+                all_obs.append(obs_long)
+                all_action_ex.append(action_ex_long)
+                all_action_fd.append(action_fd_long)
+                all_pred.append(pred_long)
                 pbar.set_description(f"Processing records | {total} records processed")
 
             except Exception as e:
@@ -919,19 +884,21 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
 
     if bad:
         print(f"Skipped {bad}/{total} lines due to parse/validation errors.")
-    dataset = _concat_episode_batches(episodes)
+    all_metadata = torch.stack(all_metadata)
+    all_obs = torch.stack(all_obs)
+    all_action_ex = torch.stack(all_action_ex)
+    all_action_fd = torch.stack(all_action_fd)
+    all_pred = torch.stack(all_pred)
+    dataset = {
+        'metadata': all_metadata,
+        'obs': all_obs,
+        'action_ex': all_action_ex,
+        'action_fd': all_action_fd,
+        'pred': all_pred,
+    }
 
     os.makedirs(os.path.dirname(os.path.abspath(args.output_pt)), exist_ok=True)
     torch.save(dataset, args.output_pt)
-    print(f"Saved dataset: {args.output_pt}")
-    print(f"Keys: {list(dataset.keys())}")
-    print(
-        f"metadata: {tuple(dataset['metadata'].shape)} "
-        f"obs: {tuple(dataset['obs'].shape)} "
-        f"action_ex: {tuple(dataset['action_ex'].shape)} "
-        f"action_fd: {tuple(dataset['action_fd'].shape)} "
-        f"pred: {tuple(dataset['pred'].shape)}"
-    )
     if not _HAS_TENSORDICT:
         print("NOTE: tensordict is not installed; saved a dict-of-tensors fallback. Training requires TensorDict.")
 
