@@ -141,7 +141,7 @@ def train_world_model(
         batch_size=batch_size,
         shuffle=True,
         num_workers=0,
-        pin_memory=True if device.type == 'cuda' else False,
+        # pin_memory=True if device.type == 'cuda' else False,
     )
     
     # Optimizer
