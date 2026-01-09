@@ -70,6 +70,7 @@ class FusionModel(nn.Module):
     ):
         super().__init__()
         input_dim = obs_dim * 2 + pred_dim * 2 + metadata_dim
+        print(f"[DEBUG-------------] input_dim={input_dim}")
 
         # 替换为 Transformer
         # d_model=256 和 num_layers=4 提供了比原 MLP 强得多的表达能力
