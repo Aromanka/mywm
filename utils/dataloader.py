@@ -594,7 +594,7 @@ class Dataset_WM_ALL(Dataset):
         return (
             self.metadata[index],
             self.obs[index],
-            self.action_ex[index],
             self.action_fd[index],
+            self.action_ex[index],
             self.pred[index]
         )
