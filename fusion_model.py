@@ -99,5 +99,6 @@ class FusionModel(nn.Module):
         # batch_size = obs.shape[0]
         fwm_obs = infer_wm(self.fwm, obs, act_fd)
         ewm_obs = infer_wm(self.ewm, obs, act_ex)
+        print(f"fwm_obs.shape={fwm_obs.shape}, ewm_obs.shape={ewm_obs.shape}, metadata.shape={metadata.shape}")
         z = torch.cat([fwm_obs, ewm_obs, metadata], dim=-1)
         return self._predict(z)
