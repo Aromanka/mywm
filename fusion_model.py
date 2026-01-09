@@ -102,4 +102,4 @@ class FusionModel(nn.Module):
         combined = torch.cat([fwm_obs, ewm_obs, meta_unsqueezed], dim=1)
         batch_size = obs.shape[0]
         z = combined.view(batch_size, -1)
-        return self._predict(z)
+        return fwm_obs, ewm_obs, self._predict(z)

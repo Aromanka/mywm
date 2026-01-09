@@ -189,14 +189,22 @@ def train_world_model(
             pred_batch = pred_batch.squeeze(0)  # (batch, window, pred_len, 1)
             
             criterion = nn.MSELoss()
-            pred_hat = fusion_model.forward(obs_batch, action_fd_batch, action_ex_batch, metadata_batch)
+            pred_fwm, pred_ewm, pred_hat = fusion_model.forward(obs_batch, action_fd_batch, action_ex_batch, metadata_batch)
+            with torch.no_grad():
+                loss_fwm = nn.functional.mse_loss(pred_fwm, pred_batch)
+                loss_ewm = nn.functional.mse_loss(pred_ewm, pred_batch)
             loss = criterion(pred_hat, pred_batch)
             loss.backward()
             # grad_norm_val = clip_grad_norm_(fusion_model.parameters(), grad_norm)
             optimizer.step()
             
             if step % 10 == 0:
-                print(f"Epoch {epoch+1}/{train_epochs} | Step {step:5d}/{total_steps} | Loss: {loss.item():.4f}")
+                print(f"Epoch {epoch+1}/{train_epochs}"
+                f"| Step {step:5d}/{total_steps}"
+                f"| Loss: {loss.item():.4f}"
+                f"| FWM Loss: {loss_fwm.item():.4f}"
+                f"| EWM Loss: {loss_ewm.item():.4f}"
+                )
             step += 1
             if scheduler is not None:
                 scheduler.step()
