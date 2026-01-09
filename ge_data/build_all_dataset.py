@@ -198,7 +198,7 @@ def action_vector_from_exercise(
     action_vec = []
 
     if not exercise_list or len(exercise_list) < 4:
-        return torch.zeros(ACTION_DIM, dtype=torch.float32)
+        return torch.zeros(ACTION_EX_DIM, dtype=torch.float32)
 
     affine_dict = {
         1: ["车", "跑步", "跳绳"],  # 有氧
@@ -249,22 +249,22 @@ def action_vector_from_exercise(
         action_vec.append(duration) # action[1]
 
         # Fill remaining action dimensions
-        for i in range(2, ACTION_DIM-1):
+        for i in range(2, ACTION_EX_DIM-1):
             if i+1 < len(exercise_list):
                 action_vec.append(_safe_float(exercise_list[i+1]))
             else:
                 action_vec.append(-1.0)
         action_vec.append(0.0)  # Last dimension for decay value
     except (ValueError, TypeError, IndexError) as e:
-        return torch.zeros(ACTION_DIM, dtype=torch.float32)
+        return torch.zeros(ACTION_EX_DIM, dtype=torch.float32)
 
-    # Ensure action_vec has exactly ACTION_DIM elements
-    while len(action_vec) < ACTION_DIM:
+    # Ensure action_vec has exactly ACTION_EX_DIM elements
+    while len(action_vec) < ACTION_EX_DIM:
         action_vec.append(0.0)
-    action_vec = action_vec[:ACTION_DIM]
+    action_vec = action_vec[:ACTION_EX_DIM]
 
     action_vec = torch.tensor(action_vec, dtype=torch.float32)
-    action_vec = torch.nan_to_num(action_vec, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
+    action_vec = torch.nan_to_num(action_vec, nan=ACTION_EX_PAD_VALUE, posinf=ACTION_EX_PAD_VALUE, neginf=ACTION_EX_PAD_VALUE)
     return action_vec
 
 
@@ -361,7 +361,7 @@ def action_vector_from_meal(
     IMPORTANT: Must return exactly ACTION_DIM dimensions for all records.
     """
     # Initialize action vector with zeros
-    action_vec = torch.zeros(ACTION_DIM, dtype=torch.float32)
+    action_vec = torch.zeros(ACTION_FD_DIM, dtype=torch.float32)
 
     if not food_items:
         return action_vec
@@ -378,17 +378,17 @@ def action_vector_from_meal(
             # Replace NaN/Inf in nutrition_tensor before adding to action_vec
             nutrition_tensor = torch.nan_to_num(nutrition_tensor, nan=0.0, posinf=0.0, neginf=0.0)
             # Ensure the tensor has the right length
-            if nutrition_tensor.shape[0] <= ACTION_DIM:
+            if nutrition_tensor.shape[0] <= ACTION_FD_DIM:
                 action_vec[:nutrition_tensor.shape[0]] += nutrition_tensor
             else:
                 # If longer, truncate
-                action_vec += nutrition_tensor[:ACTION_DIM]
+                action_vec += nutrition_tensor[:ACTION_FD_DIM]
         except (ValueError, TypeError) as e:
             # Skip invalid nutrition data
             continue
 
     # Replace NaN/Inf with padding value
-    action_vec = torch.nan_to_num(action_vec, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
+    action_vec = torch.nan_to_num(action_vec, nan=ACTION_FD_PAD_VALUE, posinf=ACTION_FD_PAD_VALUE, neginf=ACTION_FD_PAD_VALUE)
 
     return action_vec
 
@@ -460,7 +460,7 @@ def extract_food_events(
             error_msg = f"[ERROR] Failed to process meal {day_str} {meal_name} at {t_str}: {type(e).__name__}: {str(e)}"
             print(error_msg)
             traceback.print_exc()
-            vec = torch.zeros(ACTION_DIM, dtype=torch.float32)
+            vec = torch.zeros(ACTION_FD_DIM, dtype=torch.float32)
 
         events.append(MealEvent(ts=dt, vec=vec))
 
