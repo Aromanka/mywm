@@ -101,8 +101,8 @@ def train_world_model(
     """Train world model on preprocessed dataset."""
     
     # Setup
-    pretrain_checkpoint_dir = os.path.join(output_dir, "pretrain")
-    finetune_checkpoint_dir = os.path.join(output_dir, "finetune")
+    if not os.path.exists(output_dir):
+        os.makedirs(output_dir)
     device = torch.device(device if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
     
@@ -221,7 +221,7 @@ def train_world_model(
         
         # Save checkpoint
         if (epoch + 1) % save_interval == 0:
-            checkpoint_path = os.path.join(finetune_checkpoint_dir, f"wm_epoch_{epoch+1}.pt")
+            checkpoint_path = os.path.join(output_dir, f"fuswm_epoch_{epoch+1}.pt")
             checkpoint_dict = {
                 "fusion_model": fusion_model.state_dict(),
                 "optimizer": optimizer.state_dict(),
@@ -235,7 +235,7 @@ def train_world_model(
             print(f"Saved checkpoint: {checkpoint_path}")
     
     # Final save
-    final_path = os.path.join(finetune_checkpoint_dir, "wm_final.pt")
+    final_path = os.path.join(output_dir, "fuswm_final.pt")
     final_dict = {
         "fusion_model": fusion_model.state_dict(),
         "optimizer": optimizer.state_dict(),
