@@ -61,6 +61,10 @@ def create_world_model(
     device: str = "cuda",
 ) -> FusionModel:
     units = [512, 512, 512]
+    predict_units = {
+        "last_layer": "linear",
+        "last_layer_kwargs": {},
+    }
     fusion_model = FusionModel(
         metadata_dim=metadata_dim,
         obs_dim=obs_dim,
@@ -70,6 +74,7 @@ def create_world_model(
         fwm_path=fwm_path,
         ewm_path=ewm_path,
         units=units,
+        predict_units=predict_units
     ).to(device)
     
     print(f"WorldModel created with {sum(p.numel() for p in fusion_model.parameters()):,} parameters")
