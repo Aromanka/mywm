@@ -27,14 +27,17 @@ from utils.data_utils import xlife_metadata_extract
 # Global configuration variables (will be set from command line arguments in main())
 METADATA_DIM: int = 0
 CGM_DIM: int = 0
-ACTION_DIM: int = 0
 PRED_DIM: int = 0
 LABEL_LEN: int = 0
 METADATA_PAD_VALUE: float = 0.0
 CGM_PAD_VALUE: float = 0.0
-ACTION_PAD_VALUE: float = 0.0
+ACTION_FD_DIM: int = 0
+ACTION_EX_DIM: int = 0
+ACTION_FD_PAD_VALUE: float = 0.0
+ACTION_EX_PAD_VALUE: float = 0.0
+ACTION_FD_DECAY_MINUTES: float = 0.0
+ACTION_EX_DECAY_MINUTES: float = 0.0
 PRED_PAD_VALUE: float = 0.0
-ACTION_DECAY_MINUTES: float = 0.0
 
 
 ISO_TS = "%Y-%m-%dT%H:%M:%S"
@@ -467,38 +470,9 @@ def extract_food_events(
 
 def build_long_trajectory_from_record(
     record: Dict[str, Any],
-    future_window_minutes: int = 180,
     pred_dim: int = PRED_DIM,
     label_len: int = LABEL_LEN,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """
-    Build (metadata_long, obs_long, action_ex_long, action_fd_long, pred_long) from one JSONL line.
-
-    Timeline:
-    - Based on cgm_data sorted by timestamp.
-    - Uses sliding window of size CGM_DIM to create obs_long.
-    - If there are M_original CGM points, we create M = M_original - CGM_DIM + 1 windows.
-    - Each window contains CGM_DIM consecutive CGM values.
-    - Each window has a corresponding prediction following dataloader.py logic:
-      - pred_i contains label_len overlapping values + pred_dim future values
-      - pred_i = [cgm_vals[i+CGM_DIM-label_len], ..., cgm_vals[i+CGM_DIM-1], cgm_vals[i+CGM_DIM], ..., cgm_vals[i+CGM_DIM+pred_dim-1]]
-    - L = M (each window corresponds to one prediction).
-
-    Args:
-        record: One JSONL record (dict)
-        future_window_minutes: Time window for future CGM observations (unused, kept for compatibility)
-        pred_dim: Dimension of prediction target (number of future CGM values to predict)
-        label_len: Number of overlapping values in prediction (default: 0)
-
-    Returns:
-        metadata_long: (M, METADATA_DIM) - metadata vector for each window
-        obs_long: (M, CGM_DIM, 2) - sliding window of observations for each window
-                  - First feature: CGM values
-                  - Second feature: normalized time (0-1, based on hour:minute:second)
-        action_ex_long: (L, ACTION_DIM) - exercise action vectors for each window (L = M)
-        action_fd_long: (L, ACTION_DIM) - food action vectors for each window (L = M)
-        pred_long: (L, label_len + pred_dim, 1) - CGM values (prediction target) for each window
-    """
     metadata_dict = record.get("metadata", {}) or {}
     cgm_data = record.get("cgm_data", []) or []
     sleep_data = record.get("sleep_data", {}) or {}
@@ -539,10 +513,6 @@ def build_long_trajectory_from_record(
     if M <= 0:
         raise ValueError(f"Not enough CGM points to form sliding windows: {M_original} points, need at least {CGM_DIM}")
 
-    # Build obs_long: each row is a sliding window of CGM_DIM consecutive values
-    # Feature dimension: (M, CGM_DIM, 2)
-    #   - First feature (index 0): CGM values
-    #   - Second feature (index 1): normalized time (0-1 based on hour:minute:second)
     obs_long = torch.zeros((M, CGM_DIM, 2), dtype=torch.float32)
     for i in range(M):
         # Window i contains cgm_vals[i:i+CGM_DIM] and cgm_times[i:i+CGM_DIM]
@@ -561,7 +531,6 @@ def build_long_trajectory_from_record(
 
     # Exercise events -> actions aligned to CGM intervals
     ex_events = extract_exercise_events(exercise_data)
-    act_dim = ACTION_DIM
     print(f"[DEBUG] find {len(ex_events)} exercise events for subject {subject_id}.")
 
     # Food events -> actions aligned to CGM intervals
@@ -574,21 +543,9 @@ def build_long_trajectory_from_record(
     metadata_long = metadata_vec.unsqueeze(0).repeat(M, 1)  # (M, METADATA_DIM)
 
     # Initialize action_long as zeros; we'll assign exercise and food vectors to their corresponding windows.
-    action_ex_long = torch.zeros((L, act_dim), dtype=torch.float32)
-    action_fd_long = torch.zeros((L, act_dim), dtype=torch.float32)
-
-    # ========== Time Alignment: Exercises → CGM Windows ==========
-    # Timeline structure with sliding windows:
-    #   Window 0: [cgm_0, cgm_1, ..., cgm_{CGM_DIM-1}] -> pred: [cgm_{CGM_DIM}, ..., cgm_{CGM_DIM+pred_dim-1}]
-    #   Window 1: [cgm_1, cgm_2, ..., cgm_{CGM_DIM}]   -> pred: [cgm_{CGM_DIM+1}, ..., cgm_{CGM_DIM+pred_dim}]
-    #   ...
-    #   Window i: [cgm_i, cgm_{i+1}, ..., cgm_{i+CGM_DIM-1}] -> pred: [cgm_{i+CGM_DIM}, ..., cgm_{i+CGM_DIM+pred_dim-1}]
-    #
-    # Each window i spans from cgm_times[i] to cgm_times[i+CGM_DIM-1]
-    # The action a_i represents what happened during the window period [cgm_times[i], cgm_times[i+CGM_DIM-1]]
-    # For each window, we find all exercises in [cgm_times[i], cgm_times[i+CGM_DIM-1]) and use the LAST one.
-    #
-    # Strategy: For each window, find the last exercise/food event that falls within the window period.
+    action_ex_long = torch.zeros((L, ACTION_EX_DIM), dtype=torch.float32)
+    action_fd_long = torch.zeros((L, ACTION_FD_DIM), dtype=torch.float32)
+    
     valid_ex_events = np.zeros(len(ex_events))
     valid_fd_events = np.zeros(len(fd_events))
 
@@ -612,7 +569,7 @@ def build_long_trajectory_from_record(
                 # 将v[-1]设置为min((window_end-last_event.ts).minutes()/ACTION_DECAY_MINUTES, 1)
 
                 delta_minutes = (window_end - last_event.ts).total_seconds() / 60.0
-                decay_value = delta_minutes / ACTION_DECAY_MINUTES
+                decay_value = delta_minutes / ACTION_EX_DECAY_MINUTES
                 if not _is_finite(decay_value):
                     decay_value = 1.0
 
@@ -642,7 +599,7 @@ def build_long_trajectory_from_record(
                 # 将v[-1]设置为min((window_end-last_event.ts).minutes()/ACTION_DECAY_MINUTES, 1)
 
                 delta_minutes = (window_end - last_event.ts).total_seconds() / 60.0
-                decay_value = delta_minutes / ACTION_DECAY_MINUTES
+                decay_value = delta_minutes / ACTION_FD_DECAY_MINUTES
                 if not _is_finite(decay_value):
                     decay_value = 1.0
 
@@ -694,8 +651,8 @@ def build_long_trajectory_from_record(
     obs_long[:, :, 0] = torch.nan_to_num(obs_long[:, :, 0], nan=CGM_PAD_VALUE, posinf=CGM_PAD_VALUE, neginf=CGM_PAD_VALUE)
     obs_long[:, :, 1] = torch.nan_to_num(obs_long[:, :, 1], nan=0.0, posinf=0.0, neginf=0.0)
     # Actions: replace NaN/Inf with padding value
-    action_ex_long = torch.nan_to_num(action_ex_long, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
-    action_fd_long = torch.nan_to_num(action_fd_long, nan=ACTION_PAD_VALUE, posinf=ACTION_PAD_VALUE, neginf=ACTION_PAD_VALUE)
+    action_ex_long = torch.nan_to_num(action_ex_long, nan=ACTION_EX_PAD_VALUE, posinf=ACTION_EX_PAD_VALUE, neginf=ACTION_EX_PAD_VALUE)
+    action_fd_long = torch.nan_to_num(action_fd_long, nan=ACTION_FD_PAD_VALUE, posinf=ACTION_FD_PAD_VALUE, neginf=ACTION_FD_PAD_VALUE)
     # Predictions: replace NaN/Inf with padding value
     pred_long = torch.nan_to_num(pred_long, nan=PRED_PAD_VALUE, posinf=PRED_PAD_VALUE, neginf=PRED_PAD_VALUE)
 
@@ -851,9 +808,10 @@ def _concat_episode_batches(batches: List[Any]) -> Any:
 
 def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     # Declare global variables at the start of the function
-    global METADATA_DIM, CGM_DIM, ACTION_DIM, PRED_DIM, LABEL_LEN
-    global METADATA_PAD_VALUE, CGM_PAD_VALUE, ACTION_PAD_VALUE, PRED_PAD_VALUE
-    global ACTION_DECAY_MINUTES
+    global METADATA_DIM, CGM_DIM, PRED_DIM, LABEL_LEN
+    global METADATA_PAD_VALUE, CGM_PAD_VALUE, PRED_PAD_VALUE
+    global ACTION_FD_DECAY_MINUTES, ACTION_FD_PAD_VALUE, ACTION_FD_DIM
+    global ACTION_EX_DECAY_MINUTES, ACTION_EX_PAD_VALUE, ACTION_EX_DIM
 
     p = argparse.ArgumentParser()
     p.add_argument("--input-jsonl", required=True, help="Input JSONL file path")
@@ -867,13 +825,16 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     # Configuration parameters (all required)
     p.add_argument("--metadata-dim", type=int, required=True, help="Dimension of metadata vector")
     p.add_argument("--cgm-dim", type=int, required=True, help="Dimension of CGM observation window")
-    p.add_argument("--action-dim", type=int, required=True, help="Dimension of action vector")
-    p.add_argument("--action-decay", type=int, required=True, help="Action decay minutes")
+    p.add_argument("--action-ex-dim", type=int, required=True, help="Dimension of action vector")
+    p.add_argument("--action-ex-decay", type=int, required=True, help="Action decay minutes")
+    p.add_argument("--action-fd-dim", type=int, required=True, help="Dimension of action vector")
+    p.add_argument("--action-fd-decay", type=int, required=True, help="Action decay minutes")
     p.add_argument("--pred-dim", type=int, required=True, help="Dimension of prediction target (number of future CGM values)")
     p.add_argument("--label-len", type=int, default=0, help="Number of overlapping values in prediction (label length). Default: 0")
     p.add_argument("--metadata-pad-value", type=float, required=True, help="Padding value for metadata")
     p.add_argument("--cgm-pad-value", type=float, required=True, help="Padding value for CGM data")
-    p.add_argument("--action-pad-value", type=float, required=True, help="Padding value for action data")
+    p.add_argument("--action-ex-pad-value", type=float, required=True, help="Padding value for action data")
+    p.add_argument("--action-fd-pad-value", type=float, required=True, help="Padding value for action data")
     p.add_argument("--pred-pad-value", type=float, required=True, help="Padding value for prediction data")
 
     args = p.parse_args(list(argv) if argv is not None else None)
@@ -881,14 +842,17 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     # Set global variables from command line arguments
     METADATA_DIM = args.metadata_dim
     CGM_DIM = args.cgm_dim
-    ACTION_DIM = args.action_dim
     PRED_DIM = args.pred_dim
     LABEL_LEN = args.label_len
     METADATA_PAD_VALUE = args.metadata_pad_value
     CGM_PAD_VALUE = args.cgm_pad_value
-    ACTION_PAD_VALUE = args.action_pad_value
     PRED_PAD_VALUE = args.pred_pad_value
-    ACTION_DECAY_MINUTES = args.action_decay
+    ACTION_FD_DIM = args.action_dim
+    ACTION_EX_DIM = args.action_dim
+    ACTION_FD_PAD_VALUE = args.action_pad_value
+    ACTION_EX_PAD_VALUE = args.action_pad_value
+    ACTION_FD_DECAY_MINUTES = args.action_decay
+    ACTION_EX_DECAY_MINUTES = args.action_decay
 
     episodes: List[TensorDict] = []
     bad = 0
