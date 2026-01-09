@@ -171,6 +171,21 @@ class ResBlock(nn.Module):
     def forward(self, x):
         return x + self.net(x)
 
+class ResBlock(nn.Module):
+    def __init__(self, dim, dropout):
+        super().__init__()
+        self.norm = nn.LayerNorm(dim)
+        self.net = nn.Sequential(
+            nn.Linear(dim, dim),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(dim, dim),
+            nn.Dropout(dropout)
+        )
+
+    def forward(self, x):
+        return x + self.net(self.norm(x))
+
 class DeepResNet(nn.Module):
     def __init__(self, in_dim, out_dim, hidden_dim=512, num_blocks=6, dropout=0.1):
         super().__init__()
@@ -180,24 +195,30 @@ class DeepResNet(nn.Module):
             nn.GELU()
         )
         
-        blocks = [ResBlock(hidden_dim, dropout) for _ in range(num_blocks)]
-        self.backbone = nn.Sequential(*blocks)
+        self.backbone = nn.ModuleList([
+            ResBlock(hidden_dim, dropout) for _ in range(num_blocks)
+        ])
         
+        self.norm_final = nn.LayerNorm(hidden_dim)
         self.head = nn.Linear(hidden_dim, out_dim)
         
-        self._init_weights()
+        self.apply(self._init_weights)
 
-    def _init_weights(self):
-        for m in self.modules():
-            if isinstance(m, nn.Linear):
-                nn.init.xavier_uniform_(m.weight)
-                if m.bias is not None:
-                    nn.init.zeros_(m.bias)
-        nn.init.uniform_(self.head.weight, -1e-4, 1e-4)
-        nn.init.zeros_(self.head.bias)
+    def _init_weights(self, m):
+        if isinstance(m, nn.Linear):
+            nn.init.kaiming_uniform_(m.weight, a=0, mode='fan_in', nonlinearity='relu')
+            if m.bias is not None:
+                nn.init.zeros_(m.bias)
+        if m is self.head:
+            nn.init.uniform_(m.weight, -1e-4, 1e-4)
+            nn.init.zeros_(m.bias)
 
     def forward(self, x):
         x = self.input_proj(x)
-        x = self.backbone(x)
+        
+        for block in self.backbone:
+            x = block(x)
+            
+        x = self.norm_final(x)
         pred = self.head(x)
         return pred

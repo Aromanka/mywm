@@ -1,12 +1,12 @@
 python train_fusion_model.py \
     --data encoded_data/dataset_all.pt \
     --output-dir checkpoints/fusion_model \
-    --train-epochs 200 \
-    --batch-size 256 \
-    --lr 1e-4 \
+    --train-epochs 1000 \
+    --batch-size 128 \
+    --lr 3e-5 \
     --device cuda \
     --fwm-dir checkpoints/v3/finetune/wm_final.pt \
     --ewm-dir checkpoints/v4/finetune/wm_final.pt \
-    --scheduler-gamma 0.95 \
-    --scheduler-step-size 100 \
-    --save-interval 40
+    --scheduler-gamma 0.99 \
+    --scheduler-step-size 40 \
+    --save-interval 1000
