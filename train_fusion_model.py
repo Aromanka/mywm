@@ -199,7 +199,7 @@ def train_world_model(
             criterion = nn.MSELoss()
             pred_hat = fusion_model.forward(obs_batch, action_fd_batch, action_ex_batch, metadata_batch)
             print(f"pred_hat.shape={pred_hat.shape}, pred_batch.shape={pred_batch.shape}")
-            loss = criterion(pred_hat, pred_batch)
+            loss = criterion(pred_hat, pred_batch.squeeze(-1))
             loss.backward()
             # grad_norm_val = clip_grad_norm_(fusion_model.parameters(), grad_norm)
             optimizer.step()
