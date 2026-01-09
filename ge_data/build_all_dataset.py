@@ -870,6 +870,15 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
 
                 all_metadata.append(metadata_long)
                 all_obs.append(obs_long)
+                
+                # 将obs_batch和pred_batch保存到一个指定log.txt文件
+                log_file = "logs/debug.log"
+                with open(log_file, "w") as f:
+                    f.write("obs_long:\n")
+                    f.write(str(obs_long.numpy()))
+                    f.write("\n")
+                    f.write("\n\n")
+                input("#:")
                 all_action_ex.append(action_ex_long)
                 all_action_fd.append(action_fd_long)
                 all_pred.append(pred_long)
