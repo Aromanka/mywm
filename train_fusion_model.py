@@ -272,7 +272,6 @@ def main():
         output_dir=args.output_dir,
         train_epochs=train_epochs,
         batch_size=args.batch_size,
-        horizon=args.horizon,
         lr=args.lr,
         grad_norm=args.grad_norm,
         device=args.device,
