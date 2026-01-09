@@ -537,7 +537,7 @@ class Dataset_WM_ALL(Dataset):
         horizon=1,
         device='cuda'
     ):
-        self.device
+        self.device = device
         self.data_path = data_path
         self.batch_size = batch_size
         self.scale = scale
