@@ -67,11 +67,12 @@ class FusionModel(nn.Module):
         fwm_path,
         ewm_path,
         units,
-        predict_units
+        predict_units,
+        num_features = 2
     ):
         super().__init__()
         self._predict = mlp(
-            pred_dim * 2 + metadata_dim,
+            (pred_dim * 2 + metadata_dim)*num_features,
             units,
             pred_dim,
             last_layer=predict_units["last_layer"],
@@ -99,6 +100,8 @@ class FusionModel(nn.Module):
         # batch_size = obs.shape[0]
         fwm_obs = infer_wm(self.fwm, obs, act_fd)
         ewm_obs = infer_wm(self.ewm, obs, act_ex)
-        print(f"fwm_obs.shape={fwm_obs.shape}, ewm_obs.shape={ewm_obs.shape}, metadata.shape={metadata.shape}")
-        z = torch.cat([fwm_obs, ewm_obs, metadata], dim=-1)
+        meta_unsqueezed = metadata.unsqueeze(-1).expand(-1, -1, 2)
+        combined = torch.cat([ewm_obs, meta_unsqueezed], dim=1)
+        batch_size = obs.shape[0]
+        z = combined.view(batch_size, -1)
         return self._predict(z)
