@@ -12,7 +12,8 @@ from utils.load_wm import load_world_model
 def infer_wm(wm, cgm_input, act_input):
     z = wm.encode(None, cgm_input)
     pred_raw = wm.predict(z, act_input, cgm_input.shape[0])
-    return pred_raw
+    pred = pred_raw[:,:,0]
+    return pred
 
 
 def weight_init(m):
@@ -98,7 +99,7 @@ class FusionModel(nn.Module):
         with torch.no_grad():
             fwm_obs = infer_wm(self.fwm, obs, act_fd)
             ewm_obs = infer_wm(self.ewm, obs, act_ex)
-        meta_unsqueezed = metadata.unsqueeze(-1).expand(-1, -1, 2)
+        meta_unsqueezed = metadata.unsqueeze(-1)
         combined = torch.cat([fwm_obs, ewm_obs, meta_unsqueezed], dim=1)
         batch_size = obs.shape[0]
         z = combined.view(batch_size, -1)
