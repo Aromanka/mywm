@@ -837,7 +837,11 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
     else:
         total_lines = args.max_lines
 
-    all_metadata, all_obs, all_action_ex, all_action_fd, all_pred = []
+    all_metadata = []
+    all_obs = []
+    all_action_ex = []
+    all_action_fd = []
+    all_pred = []
     with open(args.input_jsonl, "r", encoding="utf-8") as f:
         # Create progress bar
         pbar = tqdm(
