@@ -135,7 +135,7 @@ def main():
     print(f"Loading model from {args.model_path}...")
     try:
         # 因为训练时使用的是 torch.save(model_object)，所以直接 load
-        model = torch.load(args.model_path, map_location=device)
+        model = torch.load(args.model_path, map_location=device, weights_only=False)
         model.to(device)
         model.eval()
         print("Model loaded successfully.")
