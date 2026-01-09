@@ -887,7 +887,6 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
             try:
                 metadata_long, obs_long, action_ex_long, action_fd_long, pred_long = build_long_trajectory_from_record(
                     rec,
-                    future_window_minutes=args.future_window_minutes,
                     pred_dim=PRED_DIM,  # Use the (possibly overridden) PRED_DIM value
                     label_len=LABEL_LEN,  # Use the (possibly overridden) LABEL_LEN value
                 )
