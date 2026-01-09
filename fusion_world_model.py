@@ -6,6 +6,13 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from .mlp import SimNorm, mlp
+from utils.load_wm import load_world_model
+
+
+def infer_wm(wm, cgm_input, act_input):
+    z = wm.encode(None, cgm_input)
+    pred_raw = wm.predict(z, act_input, cgm_input.shape[0])
+    return pred_raw
 
 
 def weight_init(m):
@@ -87,6 +94,18 @@ class WorldModel(nn.Module):
         self.apply(weight_init)
         zero_([self._reward[-1].weight])
 
+        self.fwm, _ = load_world_model(
+            checkpoint_path=fwm_path,
+            pred_len=24,
+            device="cuda",
+        )
+
+        self.ewm, _ = load_world_model(
+            checkpoint_path=ewm_path,
+            pred_len=24,
+            device="cuda",
+        )
+
     @property
     def total_params(self):
         return sum(p.numel() for p in self.parameters() if p.requires_grad)
@@ -95,19 +114,32 @@ class WorldModel(nn.Module):
         super().train(mode)
         return self
 
-    def encode(self, fwm_z, ewm_z):
-        z = torch.cat([fwm_z, ewm_z], dim=-1)
+    def encode(self, obs, act_fd, act_ex):
+        with torch.no_grad():
+            fwm_obs = infer_wm(self.fwm, obs, act_fd)
+            ewm_obs = infer_wm(self.ewm, obs, act_ex)
+        z = torch.cat([fwm_obs, ewm_obs], dim=-1)
         return self._encoder(z)
 
-    def next(self, fwm_z, ewm_z, metadata): 
-        z = torch.cat([fwm_z, ewm_z, metadata], dim=-1)
+    def next(self, fwm_obs, ewm_obs, metadata): 
+        z = torch.cat([fwm_obs, ewm_obs, metadata], dim=-1)
         return self._dynamics(z)
 
-    def predict(self, fwm_z, ewm_z, metadata): 
-        z = torch.cat([fwm_z, ewm_z, metadata], dim=-1)
+    def raw_next(self, obs, act_fd, act_ex, metadata): 
+        with torch.no_grad():
+            fwm_obs = infer_wm(self.fwm, obs, act_fd)
+            ewm_obs = infer_wm(self.ewm, obs, act_ex)
+        z = torch.cat([fwm_obs, ewm_obs, metadata], dim=-1)
+        return self._dynamics(z)
+
+    def predict(self, fwm_obs, ewm_obs, metadata):
+        z = torch.cat([fwm_obs, ewm_obs, metadata], dim=-1)
         return self._predict(z)
 
-    def step(self, fwm_z, ewm_z, metadata):
-        z_next = self.next(fwm_z, ewm_z, metadata)
-        pred = self.predict(fwm_z, ewm_z, metadata)
+    def step(self, obs, act_fd, act_ex, metadata):
+        with torch.no_grad():
+            fwm_obs = infer_wm(self.fwm, obs, act_fd)
+            ewm_obs = infer_wm(self.ewm, obs, act_ex)
+        z_next = self.next(fwm_obs, ewm_obs, metadata)
+        pred = self.predict(fwm_obs, ewm_obs, metadata)
         return z_next, pred

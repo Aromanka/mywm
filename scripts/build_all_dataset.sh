@@ -1,0 +1,17 @@
+python ge_data/build_all_dataset.py \
+    --input-jsonl /home/bml/storage/mnt/v-044d0fb740b04ad3/org/X_Life/world_model/encoders/action_encoder/data/jsonl_data/xlifedata_所有餐食_v19_fixed.jsonl \
+    --output-pt encoded_data/dataset_all.pt \
+    --chunk-transitions 256 \
+    --metadata-dim 83 \
+    --cgm-dim 288 \
+    --action-ex-dim 10 \
+    --action-fd-dim 12 \
+    --pred-dim 60 \
+    --label-len 24 \
+    --metadata-pad-value 0.0 \
+    --cgm-pad-value -1.0 \
+    --action-ex-pad-value -1.0 \
+    --action-fd-pad-value 0.0 \
+    --pred-pad-value -1.0 \
+    --action-ex-decay 90 \
+    --action-fd-decay 150
