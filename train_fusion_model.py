@@ -188,13 +188,17 @@ def train_world_model(
             obs_batch = obs_batch.to(device)
             action_fd_batch = action_fd_batch.to(device)
             action_ex_batch = action_ex_batch.to(device)
-            pred_batch = pred_batch.to(device)
+            pred_batch = pred_batch.to(device).squeeze(-1)
 
             criterion = nn.MSELoss()
             pred_fwm, pred_ewm, pred_hat = fusion_model.forward(obs_batch, action_fd_batch, action_ex_batch, metadata_batch)
             with torch.no_grad():
                 loss_fwm = nn.functional.mse_loss(pred_fwm, pred_batch)
                 loss_ewm = nn.functional.mse_loss(pred_ewm, pred_batch)
+            print(f"pred_fwm.shape={pred_fwm.shape}")
+            print(f"pred_ewm.shape={pred_ewm.shape}")
+            print(f"pred_hat.shape={pred_hat.shape}")
+            print(f"pred_batch.shape={pred_batch.shape}")
             loss = criterion(pred_hat, pred_batch)
             loss.backward()
             # grad_norm_val = clip_grad_norm_(fusion_model.parameters(), grad_norm)
