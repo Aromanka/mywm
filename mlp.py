@@ -149,7 +149,85 @@ def mlp(in_dim, mlp_dims, out_dim, last_layer, last_layer_kwargs, dropout=0.0):
     for i in range(len(dims) - 2):
         mlp.append(NormedLinear(dims[i], dims[i + 1], dropout=dropout * (i == 0)))
 
-    # TODO this is hot-bodged. come up with a better way
     layer_cls = LAYERS[last_layer.lower()]
     mlp.append(layer_cls(dims[-2], dims[-1], **last_layer_kwargs))
     return nn.Sequential(*mlp)
+
+
+import torch
+import torch.nn as nn
+
+class DenseTransformer(nn.Module):
+    def __init__(self, in_dim, out_dim, d_model=256, n_head=8, num_layers=4, num_tokens=8, dropout=0.1):
+        """
+        Args:
+            in_dim: 输入维度 (obs_dim + pred_dim * 2 + metadata_dim)
+            out_dim: 输出维度 (pred_dim)
+            d_model: 内部特征维度，越大拟合能力越强
+            n_head: 注意力头数
+            num_layers: Transformer 层数
+            num_tokens: 将输入向量扩展成的伪序列长度（类似 ViT 的 Patch 数量）
+        """
+        super().__init__()
+        
+        # 1. Input Projection: 将平坦输入映射为 [Batch, num_tokens, d_model] 的序列
+        # 这相当于把特征“升维”并拆分为多个关注点
+        self.num_tokens = num_tokens
+        self.d_model = d_model
+        self.input_proj = nn.Sequential(
+            nn.Linear(in_dim, num_tokens * d_model),
+            nn.LayerNorm(num_tokens * d_model),
+            nn.GELU()
+        )
+
+        # 2. Learnable Positional Embedding: 给潜在序列增加位置信息
+        self.pos_embed = nn.Parameter(torch.randn(1, num_tokens, d_model) * 0.02)
+        
+        # 3. Transformer Encoder
+        # batch_first=True 确保输入格式为 [Batch, Seq, Feature]
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=d_model, 
+            nhead=n_head, 
+            dim_feedforward=d_model * 4, 
+            dropout=dropout, 
+            activation='gelu',
+            batch_first=True,
+            norm_first=True # Pre-LN 结构，更适合深层网络训练
+        )
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=num_layers)
+        
+        # 4. Output Projection: 将序列展平并映射回目标维度
+        self.output_norm = nn.LayerNorm(num_tokens * d_model)
+        self.head = nn.Linear(num_tokens * d_model, out_dim)
+
+        # 初始化
+        self._init_weights()
+
+    def _init_weights(self):
+        # 简单的初始化策略，保证初始输出比较平滑
+        for p in self.parameters():
+            if p.dim() > 1:
+                nn.init.xavier_uniform_(p)
+
+    def forward(self, x):
+        # x: [Batch, in_dim]
+        batch_size = x.shape[0]
+        
+        # 投影并重塑为序列: [Batch, num_tokens * d_model] -> [Batch, num_tokens, d_model]
+        x = self.input_proj(x)
+        x = x.view(batch_size, self.num_tokens, self.d_model)
+        
+        # 加上位置编码
+        x = x + self.pos_embed
+        
+        # Transformer 处理
+        x = self.transformer(x)
+        
+        # 展平: [Batch, num_tokens, d_model] -> [Batch, num_tokens * d_model]
+        x = x.reshape(batch_size, -1)
+        
+        # 最终输出
+        x = self.output_norm(x)
+        pred = self.head(x)
+        return pred
+
