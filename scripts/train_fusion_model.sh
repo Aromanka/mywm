@@ -8,6 +8,6 @@ python train_fusion_model.py \
     --fwm-dir checkpoints/v3/finetune/wm_final.pt \
     --ewm-dir checkpoints/v4/finetune/wm_final.pt \
     --scheduler-gamma 0.991 \
-    --scheduler-step-size 100 \
+    --scheduler-step-size 1 \
     --train-epochs 50 \
     --save-interval 10
