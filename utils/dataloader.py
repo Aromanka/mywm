@@ -556,6 +556,7 @@ class Dataset_WM_ALL(Dataset):
             raise ValueError(f"Unexpected dataset format: {type(dataset)}")
 
         N, cgm_dim, obs_feat = obs.shape
+        self.data_length = N
         if obs_feat != 2:
             raise ValueError(f"Expected obs to have 2 features (CGM + time), got {obs_feat}")
         if self.scale:
