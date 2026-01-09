@@ -183,12 +183,6 @@ def train_world_model(
         
         for batch_idx, batch in enumerate(train_loader):
             metadata_batch, obs_batch, action_fd_batch, action_ex_batch, pred_batch = batch
-            print(f"metadata_batch.shape={metadata_batch.shape}")
-            print(f"obs_batch.shape={obs_batch.shape}")
-            print(f"action_fd_batch.shape={action_fd_batch.shape}")
-            print(f"action_ex_batch.shape={action_ex_batch.shape}")
-            print(f"pred_batch.shape={pred_batch.shape}")
-            print(f"forward:============")
 
             metadata_batch = metadata_batch.to(device)
             obs_batch = obs_batch.to(device)
@@ -198,7 +192,6 @@ def train_world_model(
 
             criterion = nn.MSELoss()
             pred_hat = fusion_model.forward(obs_batch, action_fd_batch, action_ex_batch, metadata_batch)
-            print(f"pred_hat.shape={pred_hat.shape}, pred_batch.shape={pred_batch.shape}")
             loss = criterion(pred_hat, pred_batch.squeeze(-1))
             loss.backward()
             # grad_norm_val = clip_grad_norm_(fusion_model.parameters(), grad_norm)
@@ -222,29 +215,12 @@ def train_world_model(
         # Save checkpoint
         if (epoch + 1) % save_interval == 0:
             checkpoint_path = os.path.join(output_dir, f"fuswm_epoch_{epoch+1}.pt")
-            checkpoint_dict = {
-                "fusion_model": fusion_model.state_dict(),
-                "optimizer": optimizer.state_dict(),
-                "epoch": epoch + 1,
-                "step": step,
-                "loss": avg_epoch_loss,
-            }
-            if scheduler is not None:
-                checkpoint_dict["scheduler"] = scheduler.state_dict()
-            torch.save(checkpoint_dict, checkpoint_path)
-            print(f"Saved checkpoint: {checkpoint_path}")
+            torch.save(fusion_model, checkpoint_path) 
+            print(f"Saved model object: {checkpoint_path}")
     
     # Final save
     final_path = os.path.join(output_dir, "fuswm_final.pt")
-    final_dict = {
-        "fusion_model": fusion_model.state_dict(),
-        "optimizer": optimizer.state_dict(),
-        "epoch": train_epochs,
-        "step": step,
-    }
-    if scheduler is not None:
-        final_dict["scheduler"] = scheduler.state_dict()
-    torch.save(final_dict, final_path)
+    torch.save(fusion_model, final_path)
     print(f"\nTraining complete! Final model saved to: {final_path}")
     
     return fusion_model

@@ -10,9 +10,6 @@ from utils.load_wm import load_world_model
 
 
 def infer_wm(wm, cgm_input, act_input):
-    print(f"cgm_input.shape={cgm_input.shape}, act_input.shape={act_input.shape}")
-    print(f"cgm_input.device={cgm_input.device}, act_input.device={act_input.device}")
-    print(f"wm.device={wm.device}")
     z = wm.encode(None, cgm_input)
     pred_raw = wm.predict(z, act_input, cgm_input.shape[0])
     return pred_raw
