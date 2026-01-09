@@ -5,7 +5,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from .mlp import SimNorm, mlp, DenseTransformer,    DeepResNet
+from .mlp import SimNorm, mlp, DeepResNet
 from utils.load_wm import load_world_model
 
 
