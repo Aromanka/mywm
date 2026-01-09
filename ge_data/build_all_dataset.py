@@ -514,7 +514,7 @@ def build_long_trajectory_from_record(
         raise ValueError(f"Not enough CGM points to form sliding windows: {M_original} points, need at least {CGM_DIM}")
 
     obs_long = torch.zeros((M, CGM_DIM, 2), dtype=torch.float32)
-    for i in range(M):
+    for i in range(0, M, step=CGM_DIM):
         # Window i contains cgm_vals[i:i+CGM_DIM] and cgm_times[i:i+CGM_DIM]
         window_vals = cgm_vals[i:i+CGM_DIM]
         window_times = cgm_times[i:i+CGM_DIM]
@@ -883,11 +883,11 @@ def main(argv: Optional[Tuple[str, ...]] = None) -> None:
 
     if bad:
         print(f"Skipped {bad}/{total} lines due to parse/validation errors.")
-    all_metadata = torch.stack(all_metadata)
-    all_obs = torch.stack(all_obs)
-    all_action_ex = torch.stack(all_action_ex)
-    all_action_fd = torch.stack(all_action_fd)
-    all_pred = torch.stack(all_pred)
+    all_metadata = torch.cat(all_metadata, dim=0)
+    all_obs = torch.cat(all_obs, dim=0)
+    all_action_ex = torch.cat(all_action_ex, dim=0)
+    all_action_fd = torch.cat(all_action_fd, dim=0)
+    all_pred = torch.cat(all_pred, dim=0)
     print(f"metadata_long.shape = {all_metadata.shape}")
     print(f"obs_long.shape = {all_obs.shape}")
     print(f"action_ex_long.shape = {all_action_ex.shape}")
