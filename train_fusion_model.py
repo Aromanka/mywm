@@ -190,6 +190,12 @@ def train_world_model(
             print(f"pred_batch.shape={pred_batch.shape}")
             print(f"forward:============")
 
+            metadata_batch = metadata_batch.to(device)
+            obs_batch = obs_batch.to(device)
+            action_fd_batch = action_fd_batch.to(device)
+            action_ex_batch = action_ex_batch.to(device)
+            pred_batch = pred_batch.to(device)
+
             criterion = nn.MSELoss()
             pred_hat = fusion_model.forward(obs_batch, action_fd_batch, action_ex_batch, metadata_batch)
             loss = criterion(pred_hat, pred_batch)

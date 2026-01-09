@@ -535,7 +535,7 @@ class Dataset_WM_ALL(Dataset):
         pred_len=None,
         scale=True,
         horizon=1,
-        device='cuda'
+        device='cpu'
     ):
         self.device = device
         self.data_path = data_path
