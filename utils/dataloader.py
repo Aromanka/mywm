@@ -636,10 +636,6 @@ class TorchNormalizer:
         return x_norm
 
     def inverse(self, x_norm):
-        """
-        逆变换: x_norm * ||x||_2
-        注意: 必须在 normalize 之后调用，且必须对应同一批数据
-        """
         if self.norm_val is None:
             raise RuntimeError("Normalize must be called before inverse.")
             
