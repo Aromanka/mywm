@@ -598,3 +598,153 @@ class Dataset_WM_ALL(Dataset):
             self.action_ex[index],
             self.pred[index]
         )
+
+
+class TorchNormalizer:
+    def __init__(self, dim=1, eps=1e-8):
+        """
+        L2 Normalizer (Unit Vector Normalizer)
+        目标: 将向量变为单位向量 v_norm = v / |v|
+        这样 v_norm1 @ v_norm2.T 等价于 Cosine Similarity
+        """
+        self.dim = dim
+        self.eps = eps
+        
+        # 存储模长 (L2 Norm)，用于逆变换
+        # 形状将取决于输入数据的形状和归一化维度
+        self.norm_val = None 
+
+    def normalize(self, x):
+        """
+        执行 L2 归一化: x / ||x||_2
+        """
+        # 1. 计算 L2 范数 (模长)
+        if self.dim is not None:
+            # keepdim=True 保证输出形状为 (N, 1, ...)，利用广播机制
+            self.norm_val = x.norm(p=2, dim=self.dim, keepdim=True)
+        else:
+            # 全局归一化 (通常不用于序列相似度，但为了兼容性保留)
+            self.norm_val = x.norm(p=2)
+
+        # 2. 防止除以 0 (处理全0序列)
+        # 将模长限制为至少 eps
+        self.norm_val = torch.clamp(self.norm_val, min=self.eps)
+        
+        # 3. 执行计算: v / |v|
+        x_norm = x / self.norm_val
+        
+        return x_norm
+
+    def inverse(self, x_norm):
+        """
+        逆变换: x_norm * ||x||_2
+        注意: 必须在 normalize 之后调用，且必须对应同一批数据
+        """
+        if self.norm_val is None:
+            raise RuntimeError("Normalize must be called before inverse.")
+            
+        # 简单的乘法还原幅值
+        x_orig = x_norm * self.norm_val
+        return x_orig
+
+
+class Dataset_WM_NORM(Dataset):
+    def __init__(
+        self,
+        data_path,
+        batch_size=32,
+        cgm_len=None,
+        pred_len=None,
+        scale=True,
+        horizon=1,
+        device='cpu',
+        norm_dim=1  # 新增参数：归一化维度，None表示全局归一化，1表示沿序列维度归一化
+    ):
+        self.device = device
+        self.data_path = data_path
+        self.batch_size = batch_size
+        self.scale = scale
+        self.horizon = horizon
+        self.norm_dim = norm_dim
+        self.__read_data__(cgm_len, pred_len)
+
+    def __read_data__(self, cgm_len=None, pred_len=None):
+        """Load data from .pt file and prepare for finetune mode."""
+        print(f"[WM_NORM Dataset] Loading data from {self.data_path}")
+        dataset = torch.load(self.data_path, map_location='cpu', weights_only=False)
+        if hasattr(dataset, 'keys'):
+            metadata = dataset['metadata']  # (N, metadata_dim)
+            obs = dataset['obs']  # (N, cgm_dim, 2) - first feature: CGM, second feature: normalized time
+            action_ex = dataset['action_ex']  # (N, act_ex_dim) - exercise actions
+            action_fd = dataset['action_fd']  # (N, act_fd_dim) - food actions
+            pred = dataset['pred']  # (N, pred_total_dim, 1)
+        else:
+            raise ValueError(f"Unexpected dataset format: {type(dataset)}")
+
+        N, cgm_dim, obs_feat = obs.shape
+        self.data_length = N
+        if obs_feat != 2:
+            raise ValueError(f"Expected obs to have 2 features (CGM + time), got {obs_feat}")
+        
+        # 确保cgm_len有效
+        if cgm_len is None:
+            cgm_len = cgm_dim
+        elif cgm_len != cgm_dim:
+            print(f"[WM_NORM Dataset] Warning: cgm_len={cgm_len} != cgm_dim={cgm_dim}, using cgm_dim")
+            cgm_len = cgm_dim
+        
+        self.cgm_len = cgm_len
+        self.pred_len = pred_len
+        
+        if self.scale:
+            # 使用TorchNormalizer进行归一化
+            self.cgm_normalizer = TorchNormalizer(dim=self.norm_dim)
+            self.pred_normalizer = TorchNormalizer(dim=self.norm_dim) if pred is not None else None
+            
+            # 分离CGM特征和时间特征
+            cgm_feature = obs[:, :, 0:1]  # (N, cgm_len, 1) - CGM特征
+            time_feature = obs[:, :, 1:2]  # (N, cgm_len, 1) - 时间特征
+            
+            # 归一化CGM特征
+            cgm_normalized = self.cgm_normalizer.normalize(cgm_feature)
+            
+            # 组合归一化的CGM特征和未变化的时间特征
+            obs = torch.cat([cgm_normalized, time_feature], dim=2)  # (N, cgm_len, 2)
+            
+            # 归一化pred（如果存在）
+            if pred is not None and pred_len is not None:
+                # 获取pred_total_dim（注意：pred的形状是(N, pred_total_dim, 1)）
+                N, pred_total_dim, _ = pred.shape
+                if pred_total_dim > pred_len:
+                    # 取最后pred_len个时间步，注意：我们沿着第二个维度（索引1）取
+                    pred = pred[:, -pred_len:, :]   # 结果形状: (N, pred_len, 1)
+                # 现在pred的形状是(N, pred_len, 1)或(N, pred_total_dim, 1)（如果pred_total_dim <= pred_len）
+                # 直接归一化，因为pred已经是3维的
+                pred_normalized = self.pred_normalizer.normalize(pred)
+                pred = pred_normalized
+            elif pred is not None:
+                # pred_len为None，使用所有维度
+                pred_normalized = self.pred_normalizer.normalize(pred)
+                pred = pred_normalized
+
+        self.metadata = metadata.to(self.device)  # (N, metadata_dim)
+        self.obs = obs.to(self.device)  # (N, cgm_len, 2) - 第一维：归一化的CGM，第二维：时间特征
+        self.action_ex = action_ex.to(self.device)  # (N, act_ex_dim) - 运动动作
+        self.action_fd = action_fd.to(self.device)  # (N, act_fd_dim) - 食物动作
+        self.pred = pred.to(self.device) if pred is not None else None  # (N, pred_len, 1) 或 None
+        self.N = N
+        
+        print(f"[WM_NORM Dataset] Data loaded: N={N}, cgm_len={cgm_len}, pred_len={pred_len}")
+        print(f"[WM_NORM Dataset] obs shape: {self.obs.shape}, scale={self.scale}")
+
+    def __len__(self):
+        return (self.data_length + self.batch_size - 1) // self.batch_size
+
+    def __getitem__(self, index):        
+        return (
+            self.metadata[index],
+            self.obs[index],
+            self.action_fd[index],
+            self.action_ex[index],
+            self.pred[index] if self.pred is not None else None
+        )

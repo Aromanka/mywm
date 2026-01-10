@@ -1,0 +1,13 @@
+[WM_NORM Dataset] Loading data from encoded_data/dataset_all.pt
+[WM_NORM Dataset] Data loaded: N=526891, cgm_len=288, pred_len=84
+[WM_NORM Dataset] obs shape: torch.Size([526891, 288, 2]), scale=True
+Model initialized with Matrix A shape: torch.Size([288, 526891]) (input_dim=288, N=526891)
+obs.shape = torch.Size([526891, 288])
+random picked idx=242185
+    picked input_x.shape=torch.Size([1, 288])
+    picked input_x.min=0.0
+    picked input_x.max=1.0
+    picked input_x.mean=0.2296142578125
+    picked input_x.std=0.1641845703125
+    result_indices.shape = torch.Size([1, 1])
+    result_indices = tensor([[331046]])
